@@ -47,7 +47,7 @@ namespace DnsClientX {
                         RequestFormat = attempt.RequestFormat,
                         Transport = attempt.Transport,
                         Status = attempt.Status,
-                        ResponseCode = attempt.ResponseReceived ? attempt.Response!.Status : (DnsResponseCode?)null,
+                        ResponseCode = attempt.ReceivedResponseCode,
                         Error = attempt.EffectiveError,
                         ErrorCode = attempt.ErrorCode,
                         RequestedAnswers = attempt.Response?.Answers?

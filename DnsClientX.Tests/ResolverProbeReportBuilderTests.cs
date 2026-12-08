@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 
 namespace DnsClientX.Tests {
     /// <summary>
@@ -75,6 +76,23 @@ namespace DnsClientX.Tests {
             Assert.Null(result.EdnsNsidText);
             Assert.True(result.ServerResolution!.UsedStaleAddress);
             Assert.Equal("lookup unavailable", result.ServerResolution.Error);
+        }
+
+        /// <summary>Keeps the received RCODE distinct from a later local resolution failure.</summary>
+        [Theory]
+        [InlineData(DnsResponseCode.NoError)]
+        [InlineData(DnsResponseCode.ServerFailure)]
+        public async Task Build_PreservesWireResponseCodeWhenLocalResolutionFails(DnsResponseCode receivedCode) {
+            byte[] message = { 0, 1, 0x80, (byte)receivedCode, 0, 0, 0, 0, 0, 0, 0, 0 };
+            DnsResponse response = await DnsWire.DeserializeDnsWireFormat(null, bytes: message);
+            response.Status = DnsResponseCode.ServerFailure;
+            response.Error = "The final response was not authoritative.";
+            var attempt = new ResolverQueryAttemptResult { Target = "root", Response = response };
+
+            var report = ResolverProbeReportBuilder.Build(new[] { attempt }, "example.com", DnsRecordType.A, 1000, new ResolverProbePolicy());
+            var result = Assert.Single(report.Results);
+            Assert.Equal(receivedCode, result.ResponseCode);
+            Assert.Equal(nameof(DnsResponseCode.ServerFailure), result.Status);
         }
 
         private static ResolverQueryAttemptResult CreateAttempt(string target, DnsRequestFormat requestFormat, string resolver, bool succeeded, int elapsedMs, string name, string data) {

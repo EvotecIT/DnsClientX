@@ -53,8 +53,12 @@ namespace DnsClientX {
 
         /// <summary>Gets whether the attempt returned a DNS message rather than a local error result.</summary>
         public bool ResponseReceived => Response != null &&
-            (Response.WireMessageLength > 0 || (Response.Exception == null &&
+            (Response.ReceivedResponseCode.HasValue || Response.WireMessageLength > 0 || (Response.Exception == null &&
                 string.IsNullOrWhiteSpace(Response.Error) && string.IsNullOrWhiteSpace(Error)));
+
+        internal DnsResponseCode? ReceivedResponseCode => ResponseReceived
+            ? Response!.ReceivedResponseCode ?? Response.Status
+            : null;
 
         /// <summary>Gets the normalized failure category for an attempt with or without a response.</summary>
         public DnsQueryErrorCode ErrorCode => Response?.ErrorCode ?? ExecutionErrorCode;

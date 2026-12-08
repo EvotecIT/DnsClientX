@@ -76,6 +76,7 @@ namespace DnsClientX {
                 throw new DnsClientException("DNS JSON response is missing Status.");
             }
 
+            result.ReceivedResponseCode = result.Status;
             return result;
         }
     }

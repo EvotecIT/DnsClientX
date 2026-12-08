@@ -78,6 +78,25 @@ namespace DnsClientX.Tests {
             Assert.Equal(DnsQueryErrorCode.InvalidResponse, DnsQueryDiagnostics.ClassifyFailure(exception));
         }
 
+        /// <summary>Local DNSSEC errors do not erase receipt of a parsed DNS JSON response.</summary>
+        [Fact]
+        public async Task DeserializeResponse_PreservesReplyEvidenceWhenLocalDnssecCannotValidate() {
+            using var message = new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("{\"Status\":3,\"AD\":true}")
+            };
+            DnsResponse response = await message.DeserializeResponse();
+            response.DnsSecValidationStatus = DnsSecValidationStatus.Indeterminate;
+            response.Error = "The response does not carry a DNS wire message.";
+            var attempt = new ResolverQueryAttemptResult {
+                Target = "doh-json", Response = response, Elapsed = TimeSpan.FromMilliseconds(9)
+            };
+
+            ResolverBenchmarkReport benchmark = ResolverBenchmarkReportBuilder.Build(
+                new[] { attempt }, new[] { "negative.example." }, new[] { DnsRecordType.A }, 1, 1, 2000, new ResolverBenchmarkPolicy());
+            Assert.Equal(DnsResponseCode.NXDomain, Assert.Single(benchmark.Attempts).ResponseCode);
+            Assert.Equal(1, Assert.Single(benchmark.Results).ResponseCount);
+        }
+
         /// <summary>Null comments retain the public serializer's null-omission contract.</summary>
         [Fact]
         public void Deserialize_NullCommentRetainsNullOmission() {

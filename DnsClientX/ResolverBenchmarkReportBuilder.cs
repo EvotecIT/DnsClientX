@@ -60,7 +60,7 @@ namespace DnsClientX {
                 report.Attempts = attempts.Select(attempt => {
                     return new ResolverBenchmarkAttemptReport { Target = attempt.Target, CandidateId = ResolverCandidateIdentity.NormalizeId(attempt.CandidateId), Name = attempt.Name, RecordType = attempt.RecordType,
                         Status = attempt.Status, Error = attempt.EffectiveError, ErrorCode = attempt.ErrorCode,
-                        ResponseCode = attempt.ResponseReceived ? attempt.Response!.Status : (DnsResponseCode?)null,
+                        ResponseCode = attempt.ReceivedResponseCode,
                         ElapsedMs = attempt.Elapsed.TotalMilliseconds,
                         TransportElapsedMs = attempt.TransportElapsed?.TotalMilliseconds,
                         Explanation = attempt.Response == null ? null : DnsQueryExplanation.Create(attempt.Response) };

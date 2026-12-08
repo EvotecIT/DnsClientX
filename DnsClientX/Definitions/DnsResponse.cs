@@ -51,6 +51,9 @@ namespace DnsClientX {
         [JsonIgnore]
         internal bool HasStatus { get; private set; }
 
+        [JsonIgnore]
+        internal DnsResponseCode? ReceivedResponseCode { get; set; }
+
         /// <summary>
         /// Number of retry attempts performed before receiving this response.
         /// </summary>
