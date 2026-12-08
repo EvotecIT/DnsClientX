@@ -93,6 +93,18 @@ namespace DnsClientX.PowerShell {
         /// </summary>
         public double MaxMs { get; set; }
 
+        /// <summary>Gets or sets how many attempts received a DNS response, including negative answers.</summary>
+        public int ResponseCount { get; set; }
+
+        /// <summary>Gets or sets how many attempts timed out.</summary>
+        public int TimeoutCount { get; set; }
+
+        /// <summary>Gets or sets the nearest-rank 50th percentile latency of received responses, in milliseconds.</summary>
+        public double? ResponseP50Ms { get; set; }
+
+        /// <summary>Gets or sets the nearest-rank 95th percentile latency of received responses, in milliseconds.</summary>
+        public double? ResponseP95Ms { get; set; }
+
         /// <summary>
         /// Number of distinct answer sets observed among successful attempts.
         /// </summary>
@@ -643,6 +655,10 @@ namespace DnsClientX.PowerShell {
                 AverageMs = result.AverageMs,
                 MinMs = result.MinMs,
                 MaxMs = result.MaxMs,
+                ResponseCount = result.ResponseCount,
+                TimeoutCount = result.TimeoutCount,
+                ResponseP50Ms = result.ResponseP50Ms,
+                ResponseP95Ms = result.ResponseP95Ms,
                 DistinctAnswerSets = result.DistinctAnswerSets,
                 Rank = result.Rank,
                 IsBest = result.IsBest,

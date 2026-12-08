@@ -1,0 +1,58 @@
+{
+  "SchemaVersion": 2,
+  "Name": "Cloudflare resolver assessment",
+  "ResolverEndpoints": [
+    "udp@1.1.1.1:53",
+    "udp@1.1.1.2:53"
+  ],
+  "Names": [
+    "example.com.",
+    "resolver-assessment.invalid.",
+    "malware.testcategory.com.",
+    "valid.mldsa44.dnstest.dev.",
+    "invalid.mldsa44.dnstest.dev."
+  ],
+  "RecordTypes": [
+    "A"
+  ],
+  "RequestDnsSec": true,
+  "AttemptsPerCombination": 4,
+  "Expectations": [
+    {
+      "Name": "example.com.",
+      "ResponseCode": "NoError",
+      "HasAnswer": true,
+      "ForbiddenAnswer": "0.0.0.0"
+    },
+    {
+      "Name": "resolver-assessment.invalid.",
+      "ResponseCode": "NXDomain"
+    },
+    {
+      "Name": "malware.testcategory.com.",
+      "Resolver": "udp@1.1.1.1:53",
+      "ResponseCode": "NoError",
+      "HasAnswer": true,
+      "ForbiddenAnswer": "0.0.0.0"
+    },
+    {
+      "Name": "malware.testcategory.com.",
+      "Resolver": "udp@1.1.1.2:53",
+      "ResponseCode": "NoError",
+      "RequiredAnswer": "0.0.0.0"
+    },
+    {
+      "Name": "valid.mldsa44.dnstest.dev.",
+      "Resolver": "udp@1.1.1.1:53",
+      "ResponseCode": "NoError",
+      "HasAnswer": true,
+      "AuthenticData": true
+    },
+    {
+      "Name": "invalid.mldsa44.dnstest.dev.",
+      "Resolver": "udp@1.1.1.1:53",
+      "ResponseCode": "ServerFailure",
+      "ExtendedDnsErrorCode": 6
+    }
+  ]
+}

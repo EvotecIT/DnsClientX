@@ -59,6 +59,18 @@ namespace DnsClientX {
         /// </summary>
         public double MaxMs { get; set; }
 
+        /// <summary>Gets or sets how many attempts received a DNS response, including negative answers.</summary>
+        public int ResponseCount { get; set; }
+
+        /// <summary>Gets or sets how many attempts timed out.</summary>
+        public int TimeoutCount { get; set; }
+
+        /// <summary>Gets or sets the nearest-rank 50th percentile latency of received responses, in milliseconds.</summary>
+        public double? ResponseP50Ms { get; set; }
+
+        /// <summary>Gets or sets the nearest-rank 95th percentile latency of received responses, in milliseconds.</summary>
+        public double? ResponseP95Ms { get; set; }
+
         /// <summary>
         /// Gets or sets the number of distinct answer sets observed for the candidate.
         /// </summary>

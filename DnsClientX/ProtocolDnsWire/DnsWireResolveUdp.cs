@@ -92,6 +92,7 @@ namespace DnsClientX {
                         usedTcpFallback = true;
                         response = await DnsWireResolveTcp.ResolveWireFormatTcp(address.ToString(), port, name, type, requestDnsSec,
                             validateDnsSec, debug, endpointConfiguration, cancellationToken, streamConnectionPool).ConfigureAwait(false);
+                        response.TruncatedUdpResponseBytes = responseBuffer.Length;
                     }
                     response.AddServerDetails(endpointConfiguration, usedTcpFallback ? Transport.Tcp : Transport.Udp);
                     return response;

@@ -34,6 +34,8 @@ namespace DnsClientX {
                             Transport = result.Transport,
                             ElapsedMs = Math.Round(result.Elapsed.TotalMilliseconds, 2, MidpointRounding.AwayFromZero),
                             Succeeded = result.Succeeded,
+                            ResponseReceived = result.ResponseReceived,
+                            ErrorCode = result.ErrorCode,
                             AnswerSignature = result.AnswerSignature
                         }));
                     candidate.CandidateId = ResolverCandidateIdentity.NormalizeId(group.First().CandidateId);
@@ -57,7 +59,9 @@ namespace DnsClientX {
             if (attempts.Count > 0) {
                 report.Attempts = attempts.Select(attempt => {
                     return new ResolverBenchmarkAttemptReport { Target = attempt.Target, CandidateId = ResolverCandidateIdentity.NormalizeId(attempt.CandidateId), Name = attempt.Name, RecordType = attempt.RecordType,
-                        Status = attempt.Status, Error = attempt.EffectiveError, ElapsedMs = attempt.Elapsed.TotalMilliseconds,
+                        Status = attempt.Status, Error = attempt.EffectiveError, ErrorCode = attempt.ErrorCode,
+                        ResponseCode = attempt.ResponseReceived ? attempt.Response!.Status : (DnsResponseCode?)null,
+                        ElapsedMs = attempt.Elapsed.TotalMilliseconds,
                         TransportElapsedMs = attempt.TransportElapsed?.TotalMilliseconds,
                         Explanation = attempt.Response == null ? null : DnsQueryExplanation.Create(attempt.Response) };
                 }).ToArray();
@@ -109,6 +113,10 @@ namespace DnsClientX {
                         AverageMs = candidate.AverageMs,
                         MinMs = candidate.MinMs,
                         MaxMs = candidate.MaxMs,
+                        ResponseCount = candidate.ResponseCount,
+                        TimeoutCount = candidate.TimeoutCount,
+                        ResponseP50Ms = candidate.ResponseP50Ms,
+                        ResponseP95Ms = candidate.ResponseP95Ms,
                         DistinctAnswerSets = candidate.DistinctAnswerSets,
                         Rank = entry.Rank,
                         IsBest = entry.IsBest,

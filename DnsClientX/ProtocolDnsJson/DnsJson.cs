@@ -69,8 +69,14 @@ namespace DnsClientX {
             }
         }
 
-        internal static Task<DnsResponse> DeserializeResponse(this HttpResponseMessage response,
-            bool debug = false, CancellationToken cancellationToken = default) =>
-            response.Deserialize(DnsJsonContext.Default.DnsResponse, debug, cancellationToken);
+        internal static async Task<DnsResponse> DeserializeResponse(this HttpResponseMessage response,
+            bool debug = false, CancellationToken cancellationToken = default) {
+            DnsResponse result = await response.Deserialize(DnsJsonContext.Default.DnsResponse, debug, cancellationToken).ConfigureAwait(false);
+            if (!result.HasStatus) {
+                throw new DnsClientException("DNS JSON response is missing Status.");
+            }
+
+            return result;
+        }
     }
 }

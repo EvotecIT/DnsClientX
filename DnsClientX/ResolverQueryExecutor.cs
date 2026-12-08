@@ -99,7 +99,8 @@ namespace DnsClientX {
                     Resolver = ResolverEndpointClientFactory.DescribeConfiguredResolver(client),
                     Elapsed = stopwatch.Elapsed,
                     ConnectionMode = connectionMode,
-                    Error = ex.Message
+                    Error = ex.Message,
+                    ExecutionErrorCode = DnsQueryDiagnostics.ClassifyFailure(ex)
                 };
             }
         }

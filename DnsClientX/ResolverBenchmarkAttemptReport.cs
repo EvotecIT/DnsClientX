@@ -12,6 +12,10 @@ namespace DnsClientX {
         public DnsRecordType? RecordType { get; set; }
         /// <summary>Gets or sets the response status or NoResponse.</summary>
         public string Status { get; set; } = string.Empty;
+        /// <summary>Gets or sets the actual response code, or null when no DNS message arrived.</summary>
+        public DnsResponseCode? ResponseCode { get; set; }
+        /// <summary>Gets or sets the normalized failure category for the attempt.</summary>
+        public DnsQueryErrorCode ErrorCode { get; set; }
         /// <summary>Gets or sets the effective error, including failures without a response.</summary>
         public string Error { get; set; } = string.Empty;
         /// <summary>Gets or sets the complete duration in milliseconds.</summary>

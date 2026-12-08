@@ -12,6 +12,14 @@ namespace DnsClientX {
         public Transport Transport { get; private set; }
         /// <summary>Gets the response code.</summary>
         public DnsResponseCode Status { get; private set; }
+        /// <summary>Gets whether the final response carried the DNS truncation flag.</summary>
+        public bool IsTruncated { get; private set; }
+        /// <summary>Gets the final DNS wire message size when wire evidence is available.</summary>
+        public int? WireResponseBytes { get; private set; }
+        /// <summary>Gets the size of the truncated UDP response that triggered a TCP retry, when captured.</summary>
+        public int? TruncatedUdpResponseBytes { get; private set; }
+        /// <summary>Gets Extended DNS Errors reported by the resolver.</summary>
+        public ExtendedDnsErrorInfo[] ExtendedDnsErrors { get; private set; } = Array.Empty<ExtendedDnsErrorInfo>();
         /// <summary>Gets the normalized failure category.</summary>
         public DnsQueryErrorCode ErrorCode { get; private set; }
         /// <summary>Gets the captured retry count.</summary>
@@ -53,6 +61,8 @@ namespace DnsClientX {
             return new DnsQueryExplanation {
                 ResponseSource = response.ResponseSource, Resolver = response.ServerAddress, Transport = response.UsedTransport,
                 Status = response.EffectiveStatus, ErrorCode = response.ErrorCode, RetryCount = response.RetryCount, Bootstrap = response.ServerResolution,
+                IsTruncated = response.IsTruncated, WireResponseBytes = response.WireMessageLength > 0 ? response.WireMessageLength : (int?)null,
+                TruncatedUdpResponseBytes = response.TruncatedUdpResponseBytes, ExtendedDnsErrors = response.ExtendedDnsErrorInfo,
                 ResolverAuthenticData = response.AuthenticData, DnsSecValidationStatus = response.DnsSecValidationStatus,
                 DnsSecValidationMessage = response.DnsSecValidationMessage,
                 DnsSecValidationDependencies = response.DnsSecValidationDependencies.ToArray(),

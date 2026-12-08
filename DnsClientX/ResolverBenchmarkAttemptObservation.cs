@@ -26,6 +26,12 @@ namespace DnsClientX {
         /// </summary>
         public bool Succeeded { get; set; }
 
+        /// <summary>Gets or sets whether a DNS message arrived. A successful legacy observation implies a response.</summary>
+        public bool? ResponseReceived { get; set; }
+
+        /// <summary>Gets or sets the normalized error category for determining whether the attempt timed out.</summary>
+        public DnsQueryErrorCode ErrorCode { get; set; }
+
         /// <summary>
         /// Gets or sets the stable answer signature used to count distinct answer sets.
         /// </summary>
