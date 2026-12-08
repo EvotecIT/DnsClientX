@@ -83,6 +83,12 @@ namespace DnsClientX {
         /// </summary>
         ED448 = 16,
 
+        /// <summary>ML-DSA-44, as registered with IANA.</summary>
+        MLDSA44 = 18,
+
+        /// <summary>MTL-ML-DSA-44, as registered with IANA.</summary>
+        MTLMLDSA44 = 19,
+
         /// <summary>
         /// Indirect
         /// </summary>

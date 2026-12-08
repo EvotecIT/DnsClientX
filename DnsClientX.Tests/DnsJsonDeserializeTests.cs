@@ -57,7 +57,7 @@ namespace DnsClientX.Tests {
         [InlineData("[\"Resolver note; EDE(15): quoted text\",\"EDE(9): Missing key; EDE(0): quoted text\"]", "Resolver note; EDE(15): quoted text; EDE(9): Missing key; EDE(0): quoted text")]
         public async Task Deserialize_UsesOriginalCommentEntryBoundaries(string commentJson, string displayedComment) {
             using var message = new HttpResponseMessage(HttpStatusCode.OK) {
-                Content = new StringContent("{\"Comment\":" + commentJson + "}")
+                Content = new StringContent("{\"Status\":0,\"Comment\":" + commentJson + "}")
             };
             DnsResponse response = await message.DeserializeResponse();
             ExtendedDnsError error = Assert.Single(response.ExtendedDnsErrors);
@@ -66,6 +66,35 @@ namespace DnsClientX.Tests {
             Assert.Equal(displayedComment, response.Comments);
             using var serialized = System.Text.Json.JsonDocument.Parse(DnsClientXJsonSerializer.Serialize(response));
             Assert.Equal(displayedComment, serialized.RootElement.GetProperty("Comment").GetString());
+        }
+
+        /// <summary>An HTTP error page serialized as a JSON object cannot become an apparent NOERROR reply.</summary>
+        [Fact]
+        public async Task DeserializeResponse_RejectsMissingDnsStatus() {
+            using var message = new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("{}")
+            };
+            var exception = await Assert.ThrowsAsync<DnsClientException>(() => message.DeserializeResponse());
+            Assert.Equal(DnsQueryErrorCode.InvalidResponse, DnsQueryDiagnostics.ClassifyFailure(exception));
+        }
+
+        /// <summary>Local DNSSEC errors do not erase receipt of a parsed DNS JSON response.</summary>
+        [Fact]
+        public async Task DeserializeResponse_PreservesReplyEvidenceWhenLocalDnssecCannotValidate() {
+            using var message = new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("{\"Status\":3,\"AD\":true}")
+            };
+            DnsResponse response = await message.DeserializeResponse();
+            response.DnsSecValidationStatus = DnsSecValidationStatus.Indeterminate;
+            response.Error = "The response does not carry a DNS wire message.";
+            var attempt = new ResolverQueryAttemptResult {
+                Target = "doh-json", Response = response, Elapsed = TimeSpan.FromMilliseconds(9)
+            };
+
+            ResolverBenchmarkReport benchmark = ResolverBenchmarkReportBuilder.Build(
+                new[] { attempt }, new[] { "negative.example." }, new[] { DnsRecordType.A }, 1, 1, 2000, new ResolverBenchmarkPolicy());
+            Assert.Equal(DnsResponseCode.NXDomain, Assert.Single(benchmark.Attempts).ResponseCode);
+            Assert.Equal(1, Assert.Single(benchmark.Results).ResponseCount);
         }
 
         /// <summary>Null comments retain the public serializer's null-omission contract.</summary>

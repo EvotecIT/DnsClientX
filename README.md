@@ -473,6 +473,15 @@ DnsClientX.Cli --resolver-compare ./before.json ./after.json --format json
 Compare-DnsResolverSnapshot ./before.json ./after.json
 ```
 
+Try the [Cloudflare assessment profile](DnsClientX.Examples/cloudflare-resolver-assessment.json) for a live example. It checks an allowed name, a negative DNS reply, a filtering control against two endpoints, and Cloudflare's public ML-DSA-44 test zones.
+
+```powershell
+DnsClientX.Cli --profile ./DnsClientX.Examples/cloudflare-resolver-assessment.json --profile-save ./assessment.json --benchmark
+Test-DnsHealth ./DnsClientX.Examples/cloudflare-resolver-assessment.json -IncludeBenchmark -FailOnPolicyViolation -ErrorAction Stop
+```
+
+Set `SchemaVersion` to 2 for profiles with expectations. A profile expectation can match the response code, requested answer data, upstream AD flag, or an Extended DNS Error code for a question and optional resolver. Use the exact configured endpoint value or built-in name for `Resolver`. A question with expectations passes when all configured outcomes match. Missing or truncated replies and missing required EDE evidence leave an expectation inconclusive. The benchmark reports nearest-rank p50 and p95 for received DNS messages, alongside reply and timeout counts. The existing success score continues to describe successful DNS lookups. For an expectation profile, the benchmark is advisory unless you set a benchmark success threshold explicitly.
+
 Profiles are bounded local JSON documents. Settings come from the profile; C# and PowerShell can modify the typed profile before running it. Comparisons use probe/benchmark score snapshots, report candidate and answer changes, and require matching host, runtime, query catalog and policy scope for health or latency conclusions. Older snapshots remain readable but may lack the comparison context. Resolver agreement is evidence of consistency. For authoritative comparison, supply explicit caller-owned authoritative responses; a majority answer does not establish correctness.
 
 Profiles reject endpoints that identify the same execution. Probe-only profiles can compare different settings on the same server. If those endpoints share a display label, run them in separate benchmark profiles; combined benchmark mode rejects the ambiguous inputs before sending queries.

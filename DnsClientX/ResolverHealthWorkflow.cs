@@ -16,10 +16,11 @@ namespace DnsClientX {
             Func<DnsResolverEndpoint, string, DnsRecordType, CancellationToken, Task<ResolverQueryAttemptResult>>? explicitOverride = null,
             CancellationToken cancellationToken = default) {
             if (profile == null) throw new ArgumentNullException(nameof(profile));
-            profile.Validate();
+            ResolverExecutionTarget[] targets = profile.ValidateAndResolveTargets();
             cancellationToken.ThrowIfCancellationRequested();
-            var source = new ResolverExecutionTargetSource { BuiltInEndpoints = profile.BuiltInEndpoints, ResolverEndpoints = profile.ResolverEndpoints };
-            ResolverExecutionTarget[] targets = await ResolverExecutionTargetResolver.ResolveAsync(source, cancellationToken).ConfigureAwait(false);
+            string[] configuredNames = ResolverHealthExpectations.GetResolverNames(profile);
+            var resolverNames = targets.Select((target, index) => (target.CandidateId, Name: configuredNames[index]))
+                .ToDictionary(item => item.CandidateId, item => item.Name, StringComparer.Ordinal);
             var options = new ResolverQueryRunOptions {
                 TimeoutMs = profile.TimeoutMs, ConnectionMode = profile.ConnectionMode,
                 RequestDnsSec = profile.RequestDnsSec, ValidateDnsSec = profile.ValidateDnsSec,
@@ -30,16 +31,25 @@ namespace DnsClientX {
             foreach (string name in profile.Names) {
                 foreach (DnsRecordType type in profile.RecordTypes) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    queries.Add(await ResolverProbeWorkflow.RunAsync(targets, name, type, profile.TimeoutMs, options, profile.ProbePolicy,
-                        builtInOverride: builtInOverride, explicitOverride: explicitOverride, cancellationToken: cancellationToken).ConfigureAwait(false));
+                    ResolverProbeReport report = await ResolverProbeWorkflow.RunAsync(targets, name, type, profile.TimeoutMs, options, profile.ProbePolicy,
+                        builtInOverride: builtInOverride, explicitOverride: explicitOverride, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    ResolverHealthExpectations.Apply(report, profile, resolverNames);
+                    queries.Add(report);
                 }
             }
             ResolverBenchmarkReport? benchmark = includeBenchmark
                 ? await ResolverBenchmarkWorkflow.RunAsync(targets, profile.Names, profile.RecordTypes, profile.AttemptsPerCombination, profile.MaxConcurrency,
                     profile.TimeoutMs, options, profile.BenchmarkPolicy, builtInOverride: builtInOverride, explicitOverride: explicitOverride, cancellationToken: cancellationToken).ConfigureAwait(false)
                 : null;
-            return new ResolverHealthReport { ProfileName = profile.Name, Queries = queries.ToArray(), Benchmark = benchmark,
-                PolicyPassed = queries.All(q => q.Evaluation.PolicyPassed && q.Evaluation.SuccessfulCandidates > 0) && (benchmark == null || benchmark.Evaluation.PolicyPassed && benchmark.Evaluation.SuccessfulCandidates > 0) };
+            bool requireBenchmarkSuccess = profile.Expectations.Length == 0 ||
+                profile.BenchmarkPolicy.MinSuccessPercent.HasValue || profile.BenchmarkPolicy.MinSuccessfulCandidates.HasValue;
+            return new ResolverHealthReport {
+                ProfileName = profile.Name,
+                Queries = queries.ToArray(),
+                Benchmark = benchmark,
+                PolicyPassed = queries.All(q => q.ExpectationsPassed ?? (q.Evaluation.PolicyPassed && q.Evaluation.SuccessfulCandidates > 0)) &&
+                    (!requireBenchmarkSuccess || benchmark == null || benchmark.Evaluation.PolicyPassed)
+            };
         }
     }
 }

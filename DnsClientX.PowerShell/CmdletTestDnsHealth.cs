@@ -43,7 +43,7 @@ namespace DnsClientX.PowerShell {
                 cancellationToken: CancelToken).ConfigureAwait(false);
             WriteObject(report);
             if (!report.PolicyPassed) {
-                int failedQueries = report.Queries.Count(query => !query.Evaluation.PolicyPassed || query.Evaluation.SuccessfulCandidates == 0);
+                int failedQueries = report.Queries.Count(query => !(query.ExpectationsPassed ?? (query.Evaluation.PolicyPassed && query.Evaluation.SuccessfulCandidates > 0)));
                 string message = $"DNS health profile '{report.ProfileName}' failed: {failedQueries} query gate(s) failed. Inspect Queries and Benchmark for details.";
                 if (FailOnPolicyViolation.IsPresent) {
                     WriteError(new ErrorRecord(new InvalidOperationException(message), "DnsHealthPolicyViolation", ErrorCategory.InvalidResult, report));

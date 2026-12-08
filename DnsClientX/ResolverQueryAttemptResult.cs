@@ -49,22 +49,37 @@ namespace DnsClientX {
         /// </summary>
         public string? Error { get; init; }
 
+        internal DnsQueryErrorCode ExecutionErrorCode { get; init; }
+
+        /// <summary>Gets whether the attempt returned a DNS message rather than a local error result.</summary>
+        public bool ResponseReceived => Response != null &&
+            (Response.ReceivedResponseCode.HasValue || Response.WireMessageLength > 0 || (Response.Exception == null &&
+                string.IsNullOrWhiteSpace(Response.Error) && string.IsNullOrWhiteSpace(Error)));
+
+        internal DnsResponseCode? ReceivedResponseCode => ResponseReceived
+            ? Response!.ReceivedResponseCode ?? Response.Status
+            : null;
+
+        /// <summary>Gets the normalized failure category for an attempt with or without a response.</summary>
+        public DnsQueryErrorCode ErrorCode => Response?.ErrorCode ?? ExecutionErrorCode;
+
         internal ResolverQueryAttemptResult WithConnectionMode(ResolverQueryConnectionMode mode) => new() {
             Target = Target, CandidateId = CandidateId, RequestFormat = RequestFormat, Resolver = Resolver, Response = Response,
             Elapsed = Elapsed, TransportElapsed = TransportElapsed, Error = Error, ConnectionMode = mode,
-            Name = Name, RecordType = RecordType
+            Name = Name, RecordType = RecordType, ExecutionErrorCode = ExecutionErrorCode
         };
 
         internal ResolverQueryAttemptResult WithQuery(string name, DnsRecordType type) => new() {
             Target = Target, CandidateId = CandidateId, RequestFormat = RequestFormat, Resolver = Resolver, Response = Response,
             Elapsed = Elapsed, TransportElapsed = TransportElapsed, Error = Error, ConnectionMode = ConnectionMode,
-            Name = name, RecordType = type
+            Name = name, RecordType = type, ExecutionErrorCode = ExecutionErrorCode
         };
 
         internal ResolverQueryAttemptResult WithCandidate(ResolverExecutionTarget target) => new() {
             Target = target.DisplayName, CandidateId = target.CandidateId, RequestFormat = RequestFormat,
             Resolver = Resolver, Response = Response, Elapsed = Elapsed, TransportElapsed = TransportElapsed,
-            Error = Error, ConnectionMode = ConnectionMode, Name = Name, RecordType = RecordType
+            Error = Error, ConnectionMode = ConnectionMode, Name = Name, RecordType = RecordType,
+            ExecutionErrorCode = ExecutionErrorCode
         };
 
         /// <summary>

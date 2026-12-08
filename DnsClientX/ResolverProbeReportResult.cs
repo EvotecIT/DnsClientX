@@ -51,6 +51,21 @@ namespace DnsClientX {
         /// </summary>
         public string Error { get; set; } = "none";
 
+        /// <summary>Gets or sets the actual response code, or null when no DNS message arrived.</summary>
+        public DnsResponseCode? ResponseCode { get; set; }
+
+        /// <summary>Gets or sets the normalized failure category for the attempt.</summary>
+        public DnsQueryErrorCode ErrorCode { get; set; }
+
+        /// <summary>Gets or sets the normalized values of answer records of the requested type.</summary>
+        public string[] RequestedAnswers { get; set; } = System.Array.Empty<string>();
+
+        /// <summary>Gets or sets the profile expectation applied to this attempt, when configured.</summary>
+        public ResolverHealthExpectation? Expectation { get; set; }
+
+        /// <summary>Gets or sets whether the expectation matched. Null indicates insufficient evidence or no configured expectation.</summary>
+        public bool? ExpectationMet { get; set; }
+
         /// <summary>
         /// Gets or sets the elapsed duration in milliseconds.
         /// </summary>

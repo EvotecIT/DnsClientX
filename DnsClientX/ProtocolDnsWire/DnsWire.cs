@@ -163,6 +163,7 @@ namespace DnsClientX {
                 IsResponse = isResponse,
                 OperationCode = opcode,
                 Status = (DnsResponseCode)responseCode,
+                ReceivedResponseCode = (DnsResponseCode)responseCode,
                 IsAuthoritativeAnswer = (flags & 0x0400) != 0,
                 IsTruncated = (flags & 0x0200) != 0,
                 IsRecursionDesired = (flags & 0x0100) != 0,

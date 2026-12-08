@@ -53,9 +53,11 @@ public static class DnsWireQueryClient {
         DnsResponse response = await DnsWire.DeserializeDnsWireResponse(null, false, responseBytes, query).ConfigureAwait(false);
         Transport transport = Transport.Udp;
         if (response.IsTruncated && useTcpFallback) {
+            int truncatedBytes = responseBytes.Length;
             responseBytes = await DnsWireResolveTcp.SendQueryOverTcp(
                 queryBytes, address.ToString(), port, timeoutMilliseconds, cancellationToken).ConfigureAwait(false);
             response = await DnsWire.DeserializeDnsWireResponse(null, false, responseBytes, query).ConfigureAwait(false);
+            response.TruncatedUdpResponseBytes = truncatedBytes;
             transport = Transport.Tcp;
         }
         response.AddServerDetails(CreateConfiguration(server, port, DnsRequestFormat.DnsOverUDP, timeoutMilliseconds), transport);

@@ -12,6 +12,18 @@ namespace DnsClientX.PowerShell {
     /// Per-candidate DNS probe output for PowerShell consumers.
     /// </summary>
     public sealed class DnsProbeResult {
+        /// <summary>Gets the DNS response code when a DNS message arrived.</summary>
+        public DnsResponseCode? ResponseCode { get; set; }
+
+        /// <summary>Gets the normalized failure category for the attempt.</summary>
+        public DnsQueryErrorCode ErrorCode { get; set; }
+
+        /// <summary>Gets the observed answers of the requested type.</summary>
+        public string[] RequestedAnswers { get; set; } = Array.Empty<string>();
+
+        /// <summary>Gets captured DNSSEC and transport evidence, when available.</summary>
+        public DnsQueryExplanation? Explanation { get; set; }
+
         /// <summary>Endpoint hostname resolution provenance for this candidate.</summary>
         public DnsServerResolutionInfo? ServerResolution { get; set; }
 
@@ -632,6 +644,10 @@ namespace DnsClientX.PowerShell {
 
         private static DnsProbeResult ToDnsProbeResult(ResolverProbeReportResult result) {
             return new DnsProbeResult {
+                ResponseCode = result.ResponseCode,
+                ErrorCode = result.ErrorCode,
+                RequestedAnswers = result.RequestedAnswers,
+                Explanation = result.Explanation,
                 Target = result.Target,
                 CandidateId = result.CandidateId,
                 Resolver = result.Resolver,

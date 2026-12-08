@@ -39,7 +39,11 @@ namespace DnsClientX.Cli {
             } else {
                 WriteHumanLine($"Health profile: {report.ProfileName}");
                 foreach (ResolverProbeReport query in report.Queries) {
-                    WriteHumanLine($"  {query.Summary.Name} {query.Summary.RecordType}: {query.Summary.SuccessfulCandidates}/{query.Summary.CandidateCount} successes; policy {(query.Summary.PolicyPassed ? "pass" : "fail")}");
+                    if (query.ExpectationsPassed.HasValue) {
+                        WriteHumanLine($"  {query.Summary.Name} {query.Summary.RecordType}: expected outcomes {(query.ExpectationsPassed == true ? "pass" : "fail")}");
+                    } else {
+                        WriteHumanLine($"  {query.Summary.Name} {query.Summary.RecordType}: {query.Summary.SuccessfulCandidates}/{query.Summary.CandidateCount} successes; policy {(query.Summary.PolicyPassed ? "pass" : "fail")}");
+                    }
                     foreach (ResolverProbeReportResult result in query.Results) {
                         WriteProbeResult(result);
                     }

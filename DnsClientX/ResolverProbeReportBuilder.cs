@@ -47,7 +47,12 @@ namespace DnsClientX {
                         RequestFormat = attempt.RequestFormat,
                         Transport = attempt.Transport,
                         Status = attempt.Status,
+                        ResponseCode = attempt.ReceivedResponseCode,
                         Error = attempt.EffectiveError,
+                        ErrorCode = attempt.ErrorCode,
+                        RequestedAnswers = attempt.Response?.Answers?
+                            .Where(answer => recordType == DnsRecordType.ANY || answer.Type == recordType)
+                            .Select(answer => answer.Data).ToArray() ?? Array.Empty<string>(),
                         ElapsedMs = result.ElapsedMs,
                         AnswerCount = attempt.AnswerCount,
                         ServerResolution = attempt.Response?.ServerResolution,

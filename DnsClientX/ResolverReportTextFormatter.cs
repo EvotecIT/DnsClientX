@@ -267,15 +267,37 @@ namespace DnsClientX {
                 throw new ArgumentNullException(nameof(result));
             }
 
-            string status = result.Succeeded ? "OK" : "FAIL";
+            string status = result.Expectation != null
+                ? result.ExpectationMet switch { true => "PASS", false => "FAIL", null => "INCONCLUSIVE" }
+                : result.Succeeded ? "OK" : result.ResponseCode.HasValue ? "REPLY" : "FAIL";
             var lines = new List<string> {
                 $"  [{status}] {result.Target} via {result.RequestFormat}{DescribeIdentitySuffix(result.CandidateId)}",
                 $"      Resolver: {result.Resolver}",
-                $"      Status: {result.Status}",
+                $"      Status: {result.ResponseCode?.ToString() ?? "No DNS response"}",
                 $"      Transport: {result.Transport}",
                 $"      Elapsed: {durationFormatter(TimeSpan.FromMilliseconds(result.ElapsedMs))}",
                 $"      Answers: {result.AnswerCount}"
             };
+
+            if (result.RequestedAnswers.Length > 0) {
+                lines.Add($"      Requested answers: {string.Join(", ", result.RequestedAnswers)}");
+            }
+
+            if (result.Explanation is { } evidence) {
+                if (evidence.WireResponseBytes.HasValue || evidence.TruncatedUdpResponseBytes.HasValue) {
+                    string fallback = evidence.TruncatedUdpResponseBytes is int udpBytes
+                        ? $" after {udpBytes}-byte truncated UDP reply"
+                        : string.Empty;
+                    string size = evidence.WireResponseBytes is int bytes ? $"{bytes} bytes" : "no final DNS message";
+                    lines.Add($"      Wire response: {size}{fallback}");
+                }
+                if (evidence.ResolverAuthenticData) {
+                    lines.Add("      DNSSEC: resolver set AD");
+                }
+                foreach (ExtendedDnsErrorInfo ede in evidence.ExtendedDnsErrors) {
+                    lines.Add(string.IsNullOrWhiteSpace(ede.Text) ? $"      EDE {ede.Code}" : $"      EDE {ede.Code}: {ede.Text}");
+                }
+            }
 
             if (!string.Equals(result.Error, "none", StringComparison.OrdinalIgnoreCase)) {
                 lines.Add($"      Error: {result.Error}");
@@ -292,7 +314,7 @@ namespace DnsClientX {
                 throw new ArgumentNullException(nameof(result));
             }
 
-            string status = result.SuccessCount > 0 ? "OK" : "FAIL";
+            string status = result.SuccessCount > 0 ? "OK" : result.ResponseCount > 0 ? "REPLY" : "FAIL";
             return EscapeLines(new[] {
                 $"  [{status}] {DescribeCandidate(result.Target, result.CandidateId)}",
                 $"      Resolver: {result.Resolver}",
@@ -301,9 +323,14 @@ namespace DnsClientX {
                 $"      Average: {durationFormatter(TimeSpan.FromMilliseconds(result.AverageMs))}",
                 $"      Min: {durationFormatter(TimeSpan.FromMilliseconds(result.MinMs))}",
                 $"      Max: {durationFormatter(TimeSpan.FromMilliseconds(result.MaxMs))}",
+                $"      DNS replies: {result.ResponseCount}/{result.TotalQueries}; timeouts: {result.TimeoutCount}/{result.TotalQueries}",
+                $"      Response p50 / p95: {FormatPercentile(result.ResponseP50Ms, durationFormatter)} / {FormatPercentile(result.ResponseP95Ms, durationFormatter)}",
                 $"      Distinct answer sets: {result.DistinctAnswerSets}"
             });
         }
+
+        private static string FormatPercentile(double? value, Func<TimeSpan, string> durationFormatter) =>
+            value.HasValue ? durationFormatter(TimeSpan.FromMilliseconds(value.Value)) : "unavailable";
 
         /// <summary>
         /// Builds the human-readable lines for single-target explain output.

@@ -38,7 +38,21 @@ namespace DnsClientX {
         /// The status code of the DNS response.
         /// </summary>
         [JsonPropertyName("Status")]
-        public DnsResponseCode Status { get; set; }
+        public DnsResponseCode Status {
+            get => _status;
+            set {
+                _status = value;
+                HasStatus = true;
+            }
+        }
+
+        private DnsResponseCode _status;
+
+        [JsonIgnore]
+        internal bool HasStatus { get; private set; }
+
+        [JsonIgnore]
+        internal DnsResponseCode? ReceivedResponseCode { get; set; }
 
         /// <summary>
         /// Number of retry attempts performed before receiving this response.
@@ -363,6 +377,9 @@ namespace DnsClientX {
 
         [JsonIgnore]
         internal byte[] WireMessage { get; set; } = Array.Empty<byte>();
+
+        [JsonIgnore]
+        internal int? TruncatedUdpResponseBytes { get; set; }
 
         /// <summary>
         /// Gets the number of bytes in the validated wire-format response.

@@ -30,7 +30,8 @@ namespace DnsClientX.Tests {
             }
         }
 
-        private static async Task RunTcpServerAsync(TcpListener listener, Action onReceived, CancellationToken token) {
+        private static async Task RunTcpServerAsync(TcpListener listener, Action onReceived, CancellationToken token,
+            Func<byte[], byte[]>? buildResponse = null) {
             using var cancellation = token.Register(listener.Stop);
             try {
                 using TcpClient client = await listener.AcceptTcpClientAsync();
@@ -42,7 +43,7 @@ namespace DnsClientX.Tests {
                 byte[] queryBuffer = new byte[length];
                 await TestUtilities.ReadExactlyAsync(stream, queryBuffer, length, token);
                 onReceived();
-                byte[] response = TestUtilities.CreateResponseFromQuery(queryBuffer);
+                byte[] response = buildResponse != null ? buildResponse(queryBuffer) : TestUtilities.CreateResponseFromQuery(queryBuffer);
                 byte[] prefix = BitConverter.GetBytes((ushort)response.Length);
                 if (BitConverter.IsLittleEndian) Array.Reverse(prefix);
                 await stream.WriteAsync(prefix, 0, prefix.Length, token);
@@ -58,6 +59,19 @@ namespace DnsClientX.Tests {
             }
         }
 
+        private static byte[] CreateLargeDnsKeyResponse(byte[] query) {
+            var bytes = new System.Collections.Generic.List<byte>(TestUtilities.CreateResponseFromQuery(query, 0x81a0));
+            bytes[7] = 2;
+            // Compressed owner, DNSKEY, IN, TTL 60, 1316 bytes of RDATA.
+            bytes.AddRange(new byte[] { 0xc0, 0x0c, 0, 48, 0, 1, 0, 0, 0, 60, 0x05, 0x24, 1, 1, 3, 18 });
+            bytes.AddRange(new byte[1312]);
+            // RRSIG(DNSKEY), fixed fields, root label, and a signature-sized payload.
+            bytes.AddRange(new byte[] { 0xc0, 0x0c, 0, 46, 0, 1, 0, 0, 0, 60, 0x09, 0x87,
+                0, 48, 18, 2, 0, 0, 0, 60, 0x70, 0, 0, 0, 0x60, 0, 0, 0, 0, 1, 0 });
+            bytes.AddRange(new byte[2420]);
+            return bytes.ToArray();
+        }
+
         /// <summary>
         /// UDP queries should automatically retry over TCP when truncated.
         /// </summary>
@@ -69,7 +83,7 @@ namespace DnsClientX.Tests {
             using var udpReservation = udp;
             int port = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
             var udpTask = RunUdpServerAsync(udp, truncated: true, cts.Token);
-            var tcpTask = RunTcpServerAsync(listener, () => tcpCalled = true, cts.Token);
+            var tcpTask = RunTcpServerAsync(listener, () => tcpCalled = true, cts.Token, CreateLargeDnsKeyResponse);
 
             try {
                 var config = new Configuration("127.0.0.1", DnsRequestFormat.DnsOverUDP) { Port = port };
@@ -77,8 +91,8 @@ namespace DnsClientX.Tests {
                     "127.0.0.1",
                     port,
                     "example.com",
-                    DnsRecordType.A,
-                    requestDnsSec: false,
+                    DnsRecordType.DNSKEY,
+                    requestDnsSec: true,
                     validateDnsSec: false,
                     debug: false,
                     config,
@@ -87,8 +101,14 @@ namespace DnsClientX.Tests {
 
                 await Task.WhenAll(udpTask, tcpTask);
                 Assert.True(tcpCalled, "Expected TCP fallback to be used");
-                Assert.False(response.IsTruncated);
-                Assert.Equal(Transport.Tcp, response.UsedTransport);
+                DnsQueryExplanation evidence = DnsQueryExplanation.Create(response);
+                Assert.False(evidence.IsTruncated);
+                Assert.Equal(Transport.Tcp, evidence.Transport);
+                Assert.Equal(29, evidence.TruncatedUdpResponseBytes);
+                Assert.Equal(3808, evidence.WireResponseBytes);
+                Assert.True(evidence.ResolverAuthenticData);
+                Assert.Contains(evidence.DnsSecRecords, record => record.Type == DnsRecordType.DNSKEY);
+                Assert.Contains(evidence.DnsSecRecords, record => record.Type == DnsRecordType.RRSIG);
             } finally {
                 cts.Cancel();
                 listener.Stop();

@@ -47,6 +47,23 @@ namespace DnsClientX.Tests {
             Assert.Equal(2, candidate.DistinctAnswerSets);
         }
 
+        /// <summary>Protects tail latency and timeout counts when a resolver returns a negative answer.</summary>
+        [Fact]
+        public void Aggregate_IncludesNegativeRepliesInPercentilesAndSeparatesTimeouts() {
+            ResolverBenchmarkCandidate candidate = ResolverBenchmarkAggregator.Aggregate("resolver", new[] {
+                new ResolverBenchmarkAttemptObservation { ElapsedMs = 16, ResponseReceived = true },
+                new ResolverBenchmarkAttemptObservation { ElapsedMs = 1000, ResponseReceived = false, ErrorCode = DnsQueryErrorCode.Timeout },
+                new ResolverBenchmarkAttemptObservation { ElapsedMs = 4, ResponseReceived = true, Succeeded = true },
+                new ResolverBenchmarkAttemptObservation { ElapsedMs = 8, ResponseReceived = true, Succeeded = true }
+            });
+
+            Assert.Equal(3, candidate.ResponseCount);
+            Assert.Equal(1, candidate.TimeoutCount);
+            Assert.Equal(8d, candidate.ResponseP50Ms);
+            Assert.Equal(16d, candidate.ResponseP95Ms);
+            Assert.Equal(6d, candidate.AverageMs);
+        }
+
         /// <summary>
         /// Ensures failed attempts aggregate to a no-success candidate summary.
         /// </summary>

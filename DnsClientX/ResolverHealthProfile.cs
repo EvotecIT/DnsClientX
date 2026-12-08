@@ -5,9 +5,11 @@ namespace DnsClientX {
     /// <summary>Describes a portable, repeatable resolver health query catalog and its policy.</summary>
     public sealed class ResolverHealthProfile {
         /// <summary>Gets the supported profile schema version.</summary>
-        public const int CurrentSchemaVersion = 1;
-        /// <summary>Gets or sets the profile schema version.</summary>
-        public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+        public const int CurrentSchemaVersion = 2;
+        private const int LegacySchemaVersion = 1;
+
+        /// <summary>Gets or sets the profile schema version. Version 2 is required for expectations.</summary>
+        public int SchemaVersion { get; set; } = LegacySchemaVersion;
         /// <summary>Gets or sets a descriptive profile name.</summary>
         public string Name { get; set; } = "resolver-health";
         /// <summary>Gets or sets built-in targets. Use these or explicit endpoints.</summary>
@@ -18,6 +20,8 @@ namespace DnsClientX {
         public string[] Names { get; set; } = Array.Empty<string>();
         /// <summary>Gets or sets the record types queried for every name.</summary>
         public DnsRecordType[] RecordTypes { get; set; } = new[] { DnsRecordType.A };
+        /// <summary>Gets or sets optional per-question outcome checks. Questions without a check use ProbePolicy.</summary>
+        public ResolverHealthExpectation[] Expectations { get; set; } = Array.Empty<ResolverHealthExpectation>();
         /// <summary>Gets or sets the timeout per query in milliseconds.</summary>
         public int TimeoutMs { get; set; } = 2000;
         /// <summary>Gets or sets the number of benchmark attempts per combination.</summary>
@@ -40,9 +44,14 @@ namespace DnsClientX {
         public ResolverBenchmarkPolicy BenchmarkPolicy { get; set; } = new ResolverBenchmarkPolicy();
 
         /// <summary>Validates the schema, targets, query catalog, workload bounds, and thresholds.</summary>
-        public void Validate() {
-            if (SchemaVersion != CurrentSchemaVersion) {
-                throw new InvalidOperationException($"Unsupported resolver health profile schema version {SchemaVersion}; expected {CurrentSchemaVersion}.");
+        public void Validate() => ValidateAndResolveTargets();
+
+        internal ResolverExecutionTarget[] ValidateAndResolveTargets() {
+            if (SchemaVersion != LegacySchemaVersion && SchemaVersion != CurrentSchemaVersion) {
+                throw new InvalidOperationException($"Unsupported resolver health profile schema version {SchemaVersion}; expected 1 or {CurrentSchemaVersion}.");
+            }
+            if (SchemaVersion == LegacySchemaVersion && Expectations?.Length > 0) {
+                throw new ArgumentException("Resolver health expectations require SchemaVersion 2.");
             }
             if (string.IsNullOrWhiteSpace(Name) || Name.Length > 256) {
                 throw new ArgumentException("A profile name of 1 through 256 characters is required.");
@@ -94,12 +103,17 @@ namespace DnsClientX {
             if (!string.IsNullOrWhiteSpace(BootstrapEndpoint)) {
                 EndpointParser.ParseBootstrap(BootstrapEndpoint!);
             }
+            ResolverHealthExpectations.Validate(this);
             ValidatePercent(ProbePolicy.MinSuccessPercent);
             ValidatePercent(ProbePolicy.MinConsensusPercent);
             ValidatePercent(BenchmarkPolicy.MinSuccessPercent);
             if (ProbePolicy.MinSuccessCount < 1 || ProbePolicy.MinSuccessCount > count || BenchmarkPolicy.MinSuccessfulCandidates < 1 || BenchmarkPolicy.MinSuccessfulCandidates > count) {
                 throw new ArgumentException("A minimum candidate count must be between 1 and the target count.");
             }
+
+            return BuiltInEndpoints.Length > 0
+                ? ResolverExecutionPlanBuilder.BuildBuiltInTargets(BuiltInEndpoints)
+                : ResolverExecutionPlanBuilder.BuildExplicitTargets(parsedEndpoints);
         }
 
         private static void ValidatePercent(int? value) {

@@ -8,6 +8,139 @@ namespace DnsClientX.Tests;
 
 /// <summary>Protects portable profile application and correlated execution through the existing engines.</summary>
 public sealed class ResolverHealthWorkflowTests {
+    /// <summary>Separates a negative DNS answer, a real DNS failure, and a timeout in the profile policy.</summary>
+    [Theory]
+    [InlineData(DnsResponseCode.NXDomain, DnsQueryErrorCode.None, true, true)]
+    [InlineData(DnsResponseCode.ServerFailure, DnsQueryErrorCode.None, true, false)]
+    [InlineData(DnsResponseCode.ServerFailure, DnsQueryErrorCode.Timeout, false, null)]
+    public async Task Profile_ExpectedNegativeRequiresACompletedDnsReply(DnsResponseCode status, DnsQueryErrorCode errorCode, bool received, bool? matched) {
+        var profile = new ResolverHealthProfile {
+            BuiltInEndpoints = new[] { DnsEndpoint.Cloudflare },
+            SchemaVersion = ResolverHealthProfile.CurrentSchemaVersion,
+            Names = new[] { "negative.example." },
+            Expectations = new[] {
+                new ResolverHealthExpectation {
+                    Name = "NEGATIVE.EXAMPLE", Resolver = "Cloudflare",
+                    ResponseCode = DnsResponseCode.NXDomain, HasAnswer = false
+                }
+            }
+        };
+        ResolverHealthReport report = await ResolverHealthWorkflow.RunAsync(profile, includeBenchmark: true, builtInOverride: (_, _, _, _) =>
+            Task.FromResult(new ResolverQueryAttemptResult {
+                Response = new DnsResponse {
+                    Status = status, ErrorCode = errorCode, Error = received ? string.Empty : "Timed out"
+                }
+            }));
+
+        ResolverProbeReport query = Assert.Single(report.Queries);
+        ResolverProbeReportResult result = Assert.Single(query.Results);
+        Assert.Equal(received ? status : (DnsResponseCode?)null, result.ResponseCode);
+        Assert.Equal(matched, result.ExpectationMet);
+        Assert.False(result.Succeeded);
+        Assert.Equal(received ? profile.AttemptsPerCombination : 0, Assert.Single(report.Benchmark!.Results).ResponseCount);
+        Assert.Equal(matched == true, report.PolicyPassed);
+    }
+
+    /// <summary>Expected wire data cannot satisfy a profile requiring local validation when the verdict is bogus or unknown.</summary>
+    [Theory]
+    [InlineData(DnsSecValidationStatus.Secure, true)]
+    [InlineData(DnsSecValidationStatus.Bogus, false)]
+    [InlineData(DnsSecValidationStatus.Indeterminate, null)]
+    public async Task Profile_ResponseExpectationsHonorRequestedLocalValidation(DnsSecValidationStatus validation, bool? matched) {
+        var profile = new ResolverHealthProfile {
+            SchemaVersion = ResolverHealthProfile.CurrentSchemaVersion,
+            BuiltInEndpoints = new[] { DnsEndpoint.Cloudflare },
+            Names = new[] { "signed.example" },
+            ValidateDnsSec = true,
+            Expectations = new[] {
+                new ResolverHealthExpectation { Name = "signed.example", ResponseCode = DnsResponseCode.NoError, HasAnswer = true }
+            }
+        };
+        ResolverHealthReport report = await ResolverHealthWorkflow.RunAsync(profile, builtInOverride: (_, name, _, _) =>
+            Task.FromResult(new ResolverQueryAttemptResult {
+                Response = new DnsResponse {
+                    Status = DnsResponseCode.NoError, AuthenticData = true,
+                    DnsSecValidationStatus = validation, WireMessage = new byte[32],
+                    Error = validation == DnsSecValidationStatus.Bogus ? "DNSSEC validation failed" : string.Empty,
+                    Answers = new[] { new DnsAnswer { Name = name, Type = DnsRecordType.A, DataRaw = "192.0.2.1" } }
+                }
+            }));
+
+        ResolverProbeReportResult result = Assert.Single(Assert.Single(report.Queries).Results);
+        Assert.Equal(DnsResponseCode.NoError, result.ResponseCode);
+        Assert.True(result.Explanation!.ResolverAuthenticData);
+        Assert.Equal(validation, result.Explanation.DnsSecValidationStatus);
+        Assert.Equal(matched, result.ExpectationMet);
+        Assert.Equal(matched == true, report.PolicyPassed);
+    }
+
+    /// <summary>Checks an allowed control and a provider-specific sinkhole policy on the same query.</summary>
+    [Fact]
+    public async Task Profile_FilteringExpectationUsesTheConfiguredResolverAndRequestedAnswer() {
+        var profile = new ResolverHealthProfile {
+            BuiltInEndpoints = new[] { DnsEndpoint.Cloudflare, DnsEndpoint.CloudflareSecurity },
+            SchemaVersion = ResolverHealthProfile.CurrentSchemaVersion,
+            Names = new[] { "filter.example" },
+            Expectations = new[] {
+                new ResolverHealthExpectation { Name = "filter.example", Resolver = "Cloudflare", HasAnswer = true, ForbiddenAnswer = "0.0.0.0" },
+                new ResolverHealthExpectation { Name = "filter.example", Resolver = "CloudflareSecurity", RequiredAnswer = "0.0.0.0", ExtendedDnsErrorCode = 16 }
+            }
+        };
+
+        ResolverHealthReport report = await ResolverHealthWorkflow.RunAsync(profile, builtInOverride: (endpoint, name, _, _) => {
+            bool filtered = endpoint == DnsEndpoint.CloudflareSecurity;
+            return Task.FromResult(new ResolverQueryAttemptResult {
+                Response = new DnsResponse {
+                    Status = DnsResponseCode.NoError,
+                    Answers = new[] { new DnsAnswer { Name = name, Type = DnsRecordType.A, DataRaw = filtered ? "0.0.0.0" : "192.0.2.1" } },
+                    ExtendedDnsErrors = filtered ? new[] { new ExtendedDnsError { InfoCode = 16, ExtraText = "Censored" } } : Array.Empty<ExtendedDnsError>()
+                }
+            });
+        });
+
+        Assert.True(report.PolicyPassed);
+        var results = Assert.Single(report.Queries).Results.ToDictionary(row => row.Target);
+        Assert.Equal("192.0.2.1", Assert.Single(results["Cloudflare"].RequestedAnswers));
+        Assert.Equal("0.0.0.0", Assert.Single(results["CloudflareSecurity"].RequestedAnswers));
+        Assert.Equal(16, Assert.Single(results["CloudflareSecurity"].Explanation!.ExtendedDnsErrors).Code);
+    }
+
+    /// <summary>Path case is part of DoH resolver identity and changing it must not redirect an expectation to a different resolver.</summary>
+    [Fact]
+    public async Task Profile_BindsExpectationsToCaseDistinctDohEndpoints() {
+        var profile = new ResolverHealthProfile {
+            SchemaVersion = ResolverHealthProfile.CurrentSchemaVersion,
+            ResolverEndpoints = new[] { "https://resolver.example/query", "https://resolver.example/Query", "https://other.example/query" },
+            Names = new[] { "filter.example" },
+            Expectations = new[] {
+                new ResolverHealthExpectation {
+                    Name = "filter.example", Resolver = "https://resolver.example/Query",
+                    ResponseCode = DnsResponseCode.NXDomain
+                }
+            }
+        };
+
+        // Version 1 readers ignore an unknown Expectations member, so prevent writing an unsafe version 1 profile.
+        profile.SchemaVersion = 1;
+        Assert.Throws<ArgumentException>(() => profile.Validate());
+        profile.SchemaVersion = ResolverHealthProfile.CurrentSchemaVersion;
+
+        ResolverHealthReport report = await ResolverHealthWorkflow.RunAsync(profile, explicitOverride: (endpoint, _, _, _) =>
+            Task.FromResult(new ResolverQueryAttemptResult {
+                Response = new DnsResponse {
+                    Status = endpoint.DohUrl!.AbsolutePath == "/Query" ? DnsResponseCode.NXDomain : DnsResponseCode.NoError
+                }
+            }));
+
+        ResolverProbeReport query = Assert.Single(report.Queries);
+        Assert.Equal(3, query.Results.Length);
+        ResolverProbeReportResult tested = Assert.Single(query.Results, row => row.Expectation != null);
+        Assert.Contains("/Query", tested.Target, StringComparison.Ordinal);
+        Assert.Equal(DnsResponseCode.NXDomain, tested.ResponseCode);
+        Assert.True(tested.ExpectationMet);
+        Assert.True(report.PolicyPassed);
+    }
+
     /// <summary>Equivalent endpoint inputs cannot inflate candidate gates or dispatch through profile consumers.</summary>
     [Theory]
     [InlineData("udp@127.0.0.1:53", "udp@127.0.0.1:53")]
@@ -129,7 +262,7 @@ public sealed class ResolverHealthWorkflowTests {
             var profile = new ResolverHealthProfile { BuiltInEndpoints = new[] { DnsEndpoint.System }, Names = new[] { "example.com" }, ProbePolicy = new ResolverProbePolicy { MinSuccessPercent = 100 } };
             ResolverHealthProfileStore.Save(path, profile);
             Assert.Equal(100, ResolverHealthProfileStore.Load(path).ProbePolicy.MinSuccessPercent);
-            profile.SchemaVersion = 2;
+            profile.SchemaVersion = ResolverHealthProfile.CurrentSchemaVersion + 1;
             File.WriteAllText(path, DnsClientXJsonSerializer.Serialize(profile));
             Assert.Throws<InvalidOperationException>(() => ResolverHealthProfileStore.Load(path));
             File.WriteAllText(path, new string(' ', ResolverHealthProfileStore.MaximumProfileBytes + 1));
