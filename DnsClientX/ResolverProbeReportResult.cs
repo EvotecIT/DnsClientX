@@ -67,6 +67,12 @@ namespace DnsClientX {
         public bool? ExpectationMet { get; set; }
 
         /// <summary>
+        /// Gets or sets why the expectation failed or could not be judged, such as
+        /// "Expected NoError, got NXDomain". Null when the expectation matched or none applied.
+        /// </summary>
+        public string? ExpectationReason { get; set; }
+
+        /// <summary>
         /// Gets or sets the elapsed duration in milliseconds.
         /// </summary>
         public double ElapsedMs { get; set; }

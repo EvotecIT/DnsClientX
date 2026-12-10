@@ -10,10 +10,10 @@ namespace DnsClientX.Tests;
 public sealed class ResolverHealthWorkflowTests {
     /// <summary>Separates a negative DNS answer, a real DNS failure, and a timeout in the profile policy.</summary>
     [Theory]
-    [InlineData(DnsResponseCode.NXDomain, DnsQueryErrorCode.None, true, true)]
-    [InlineData(DnsResponseCode.ServerFailure, DnsQueryErrorCode.None, true, false)]
-    [InlineData(DnsResponseCode.ServerFailure, DnsQueryErrorCode.Timeout, false, null)]
-    public async Task Profile_ExpectedNegativeRequiresACompletedDnsReply(DnsResponseCode status, DnsQueryErrorCode errorCode, bool received, bool? matched) {
+    [InlineData(DnsResponseCode.NXDomain, DnsQueryErrorCode.None, true, true, null)]
+    [InlineData(DnsResponseCode.ServerFailure, DnsQueryErrorCode.None, true, false, "Expected NXDomain, got ServerFailure")]
+    [InlineData(DnsResponseCode.ServerFailure, DnsQueryErrorCode.Timeout, false, null, "No DNS reply to judge")]
+    public async Task Profile_ExpectedNegativeRequiresACompletedDnsReply(DnsResponseCode status, DnsQueryErrorCode errorCode, bool received, bool? matched, string? reason) {
         var profile = new ResolverHealthProfile {
             BuiltInEndpoints = new[] { DnsEndpoint.Cloudflare },
             SchemaVersion = ResolverHealthProfile.CurrentSchemaVersion,
@@ -36,6 +36,7 @@ public sealed class ResolverHealthWorkflowTests {
         ResolverProbeReportResult result = Assert.Single(query.Results);
         Assert.Equal(received ? status : (DnsResponseCode?)null, result.ResponseCode);
         Assert.Equal(matched, result.ExpectationMet);
+        Assert.Equal(reason, result.ExpectationReason);
         Assert.False(result.Succeeded);
         Assert.Equal(received ? profile.AttemptsPerCombination : 0, Assert.Single(report.Benchmark!.Results).ResponseCount);
         Assert.Equal(matched == true, report.PolicyPassed);
@@ -102,7 +103,9 @@ public sealed class ResolverHealthWorkflowTests {
         var results = Assert.Single(report.Queries).Results.ToDictionary(row => row.Target);
         Assert.Equal("192.0.2.1", Assert.Single(results["Cloudflare"].RequestedAnswers));
         Assert.Equal("0.0.0.0", Assert.Single(results["CloudflareSecurity"].RequestedAnswers));
-        Assert.Equal(16, Assert.Single(results["CloudflareSecurity"].Explanation!.ExtendedDnsErrors).Code);
+        ExtendedDnsErrorInfo censored = Assert.Single(results["CloudflareSecurity"].Explanation!.ExtendedDnsErrors);
+        Assert.Equal(16, censored.Code);
+        Assert.Equal("Censored", censored.Name);
     }
 
     /// <summary>Path case is part of DoH resolver identity and changing it must not redirect an expectation to a different resolver.</summary>

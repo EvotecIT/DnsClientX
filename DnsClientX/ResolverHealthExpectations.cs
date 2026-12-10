@@ -57,46 +57,59 @@ namespace DnsClientX {
                 }
 
                 result.Expectation = expectation;
-                result.ExpectationMet = Evaluate(result, expectation, profile.ValidateDnsSec);
+                (result.ExpectationMet, result.ExpectationReason) = Evaluate(result, expectation, profile.ValidateDnsSec);
             }
 
             ResolverProbeReportResult[] evaluated = report.Results.Where(result => result.Expectation != null).ToArray();
             report.ExpectationsPassed = evaluated.Length > 0 && evaluated.All(result => result.ExpectationMet == true);
         }
 
-        private static bool? Evaluate(ResolverProbeReportResult result, ResolverHealthExpectation expectation, bool validateDnsSec) {
+        private static (bool? Met, string? Reason) Evaluate(ResolverProbeReportResult result, ResolverHealthExpectation expectation, bool validateDnsSec) {
             DnsQueryExplanation? evidence = result.Explanation;
-            if (!result.ResponseCode.HasValue || evidence == null || evidence.IsTruncated) {
-                return null;
+            if (!result.ResponseCode.HasValue || evidence == null) {
+                return (null, "No DNS reply to judge");
+            }
+            if (evidence.IsTruncated) {
+                return (null, "The reply stayed truncated");
             }
 
-            if ((expectation.ResponseCode.HasValue && result.ResponseCode != expectation.ResponseCode) ||
-                (expectation.HasAnswer.HasValue && (result.RequestedAnswers.Length > 0) != expectation.HasAnswer) ||
-                (expectation.AuthenticData.HasValue && evidence.ResolverAuthenticData != expectation.AuthenticData) ||
-                (expectation.RequiredAnswer != null && !result.RequestedAnswers.Contains(expectation.RequiredAnswer, StringComparer.Ordinal)) ||
-                (expectation.ForbiddenAnswer != null && result.RequestedAnswers.Contains(expectation.ForbiddenAnswer, StringComparer.Ordinal))) {
-                return false;
+            if (expectation.ResponseCode is DnsResponseCode code && result.ResponseCode != code) {
+                return (false, $"Expected {code}, got {result.ResponseCode}");
+            }
+            if (expectation.HasAnswer is bool hasAnswer && (result.RequestedAnswers.Length > 0) != hasAnswer) {
+                return (false, hasAnswer ? "Expected answers, got none" : "Expected no answers, got " + result.RequestedAnswers.Length);
+            }
+            if (expectation.AuthenticData is bool authenticData && evidence.ResolverAuthenticData != authenticData) {
+                return (false, authenticData ? "The resolver did not set AD" : "The resolver set AD");
+            }
+            if (expectation.RequiredAnswer != null && !result.RequestedAnswers.Contains(expectation.RequiredAnswer, StringComparer.Ordinal)) {
+                return (false, $"Answer {expectation.RequiredAnswer} is missing");
+            }
+            if (expectation.ForbiddenAnswer != null && result.RequestedAnswers.Contains(expectation.ForbiddenAnswer, StringComparer.Ordinal)) {
+                return (false, $"Answer {expectation.ForbiddenAnswer} was returned");
             }
 
             if (validateDnsSec) {
                 switch (evidence.DnsSecValidationStatus) {
                     case DnsSecValidationStatus.Bogus:
-                        return false;
+                        return (false, "DNSSEC validation failed (bogus)");
                     case DnsSecValidationStatus.Secure:
                     case DnsSecValidationStatus.Insecure:
                         break;
                     default:
-                        return null;
+                        return (null, "DNSSEC validation was not completed");
                 }
             }
 
-            if (!expectation.ExtendedDnsErrorCode.HasValue) {
-                return true;
+            if (expectation.ExtendedDnsErrorCode is not ushort expectedError) {
+                return (true, null);
             }
-
-            return evidence.ExtendedDnsErrors.Length == 0
-                ? (bool?)null
-                : evidence.ExtendedDnsErrors.Any(error => error.Code == expectation.ExtendedDnsErrorCode);
+            if (evidence.ExtendedDnsErrors.Length == 0) {
+                return (null, $"Expected EDE {expectedError}, the reply carried none");
+            }
+            return evidence.ExtendedDnsErrors.Any(error => error.Code == expectedError)
+                ? (true, null)
+                : (false, $"Expected EDE {expectedError}, got " + string.Join(", ", evidence.ExtendedDnsErrors.Select(error => error.Code)));
         }
 
         private static string CanonicalName(string name) => name.TrimEnd('.');
