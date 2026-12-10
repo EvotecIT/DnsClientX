@@ -218,6 +218,25 @@ namespace DnsClientX {
         }
 
         /// <summary>
+        /// Finds the built-in provider that publishes the endpoint's address or host name,
+        /// so a configured endpoint such as <c>udp@9.9.9.9:53</c> can be shown as Quad9.
+        /// </summary>
+        /// <param name="endpoint">A parsed resolver endpoint.</param>
+        /// <param name="provider">The first matching built-in provider, in declaration order.</param>
+        /// <returns><c>true</c> when a built-in provider publishes the address or host name.</returns>
+        public static bool TryGetKnownProvider(this DnsResolverEndpoint endpoint, out DnsEndpoint provider) {
+            if (endpoint == null) {
+                throw new ArgumentNullException(nameof(endpoint));
+            }
+            string? host = endpoint.DohUrl?.Host ?? endpoint.Host;
+            if (string.IsNullOrWhiteSpace(host)) {
+                provider = default;
+                return false;
+            }
+            return DnsProviderPresets.TryFind(host!, out provider);
+        }
+
+        /// <summary>
         /// Returns all <see cref="DnsEndpoint"/> values with their descriptions.
         /// </summary>
         /// <returns>Sequence of endpoint and description pairs.</returns>

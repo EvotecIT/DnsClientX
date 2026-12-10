@@ -13,6 +13,12 @@ namespace DnsClientX {
         public int Code { get; set; }
 
         /// <summary>
+        /// Gets the registered purpose of <see cref="Code"/>, such as "DNSSEC Bogus" or "Blocked".
+        /// Empty when the code isn't in the registry this version knows.
+        /// </summary>
+        public string Name => ExtendedDnsErrorNames.Get(Code);
+
+        /// <summary>
         /// Gets or sets the additional text describing the error.
         /// </summary>
         public string Text { get; set; } = string.Empty;

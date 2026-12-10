@@ -295,7 +295,8 @@ namespace DnsClientX {
                     lines.Add("      DNSSEC: resolver set AD");
                 }
                 foreach (ExtendedDnsErrorInfo ede in evidence.ExtendedDnsErrors) {
-                    lines.Add(string.IsNullOrWhiteSpace(ede.Text) ? $"      EDE {ede.Code}" : $"      EDE {ede.Code}: {ede.Text}");
+                    string name = string.IsNullOrEmpty(ede.Name) ? string.Empty : $" ({ede.Name})";
+                    lines.Add(string.IsNullOrWhiteSpace(ede.Text) ? $"      EDE {ede.Code}{name}" : $"      EDE {ede.Code}{name}: {ede.Text}");
                 }
             }
 

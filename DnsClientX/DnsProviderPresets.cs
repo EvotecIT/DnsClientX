@@ -94,4 +94,26 @@ internal static class DnsProviderPresets {
             new[] { "84.200.69.80", "84.200.70.40", "2001:1608:10:25::1c04:b12f", "2001:1608:10:25::9249:d69b" })
     };
     internal static Profile? Get(DnsEndpoint endpoint) => Profiles.TryGetValue(endpoint, out Profile? profile) ? profile : null;
+
+    /// <summary>Finds the first provider, in declaration order, that publishes the host name or address.</summary>
+    internal static bool TryFind(string host, out DnsEndpoint endpoint) {
+        string wanted = Normalize(host);
+        foreach (KeyValuePair<DnsEndpoint, Profile> entry in Profiles.OrderBy(item => (int)item.Key)) {
+            DnsEndpoint candidate = entry.Key;
+            Profile profile = entry.Value;
+            if (profile.Hosts.Concat(profile.Addresses)
+                .Concat(profile.TlsName == null ? Array.Empty<string>() : new[] { profile.TlsName })
+                .Any(published => string.Equals(Normalize(published), wanted, StringComparison.OrdinalIgnoreCase))) {
+                endpoint = candidate;
+                return true;
+            }
+        }
+        endpoint = default;
+        return false;
+    }
+
+    private static string Normalize(string host) {
+        string trimmed = host.Trim().TrimStart('[').TrimEnd(']').TrimEnd('.');
+        return System.Net.IPAddress.TryParse(trimmed, out System.Net.IPAddress? address) ? address.ToString() : trimmed;
+    }
 }
