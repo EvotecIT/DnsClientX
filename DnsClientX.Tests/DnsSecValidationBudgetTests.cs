@@ -19,6 +19,7 @@ public class DnsSecValidationBudgetTests {
         DnsSecValidationResult result = await ValidateAsync(verifier, collidingKeys: 60, falseSignatures: 200, genuine: false);
 
         Assert.Equal(DnsSecValidationStatus.Bogus, result.Status);
+        Assert.Equal(DnsSecValidationEngine.LimitMessage, result.Message);
         // The DNSKEY RRset takes one successful check.
         Assert.InRange(verifier.Calls, 2, DnsSecValidationEngine.MaxFailedVerifications + 1);
     }
@@ -56,13 +57,36 @@ public class DnsSecValidationBudgetTests {
         Assert.Equal(DnsSecValidationEngine.LimitMessage, result.Message);
     }
 
+    /// <summary>Records that share a public key but not their flags are different keys, in either order.</summary>
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    public async Task SamePublicKeyWithOtherFlagsIsKept(byte firstFlags, byte secondFlags) {
+        var verifier = new CountingVerifier();
+        var key = new DnsSecKey(Zone, 257, 3, (byte)DnsKeyAlgorithm.ED25519, verifier.GenuineKey);
+        DnsResponse keys = Message(Zone, DnsRecordType.DNSKEY,
+            new[] { firstFlags, secondFlags }.Select(flags => new byte[] { 1, flags, 3, 15 }.Concat(verifier.GenuineKey).ToArray()),
+            new[] { Signature(DnsRecordType.DNSKEY, 2, Zone, key.KeyTag, true) });
+        DnsResponse answer = Message(Zone, DnsRecordType.A, new[] { new byte[] { 192, 0, 2, 1 } },
+            new[] { Signature(DnsRecordType.A, 2, Zone, key.KeyTag, true) });
+        var engine = new DnsSecValidationEngine((_, _, _) => Task.FromResult(keys), Now,
+            signatureVerifier: verifier, zoneTrustAnchors: new[] { Anchor(key) });
+
+        DnsSecValidationResult result = await engine.ValidateAsync(answer, Zone, DnsRecordType.A, CancellationToken.None);
+
+        Assert.True(result.Status == DnsSecValidationStatus.Secure, result.Message);
+    }
+
     private static Task<DnsSecValidationResult> ValidateAsync(CountingVerifier verifier, int collidingKeys, int falseSignatures, bool genuine) {
         var zoneKey = new DnsSecKey(Zone, 257, 3, (byte)DnsKeyAlgorithm.ED25519, verifier.GenuineKey);
         List<byte[]> keys = CollidingKeys(verifier.GenuineKey, collidingKeys);
         keys.Add(verifier.GenuineKey);
         DnsResponse keyResponse = KeyResponse(Zone, keys, zoneKey.KeyTag);
         IEnumerable<byte[]> signatures = Enumerable.Repeat(Signature(DnsRecordType.A, 2, Zone, zoneKey.KeyTag, false), falseSignatures);
-        if (genuine) {
+        if (!genuine) {
+            // A last signature without a matching key must not replace the reason for stopping.
+            signatures = signatures.Concat(new[] { Signature(DnsRecordType.A, 2, Zone, (ushort)(zoneKey.KeyTag + 1), false) });
+        } else {
             signatures = signatures.Concat(new[] { Signature(DnsRecordType.A, 2, Zone, zoneKey.KeyTag, true) });
         }
         DnsResponse answer = Message(Zone, DnsRecordType.A, new[] { new byte[] { 192, 0, 2, 1 } }, signatures);

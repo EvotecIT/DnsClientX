@@ -247,7 +247,7 @@ namespace DnsClientX {
             foreach (DnsWireResourceRecord record in keyRecords) {
                 if (!DnsSecWire.TryReadKey(keyResponse.WireMessage, record, out DnsSecKey key)
                     || (key.Flags & 0x0100) == 0
-                    || !identities.Add(Rfc5011Store.KeyIdentity(key))) continue;
+                    || !identities.Add(RecordIdentity(key))) continue;
                 observedSepKeys.Add(key);
                 if ((key.Flags & 0x0080) == 0) keys.Add(key);
             }
@@ -358,7 +358,7 @@ namespace DnsClientX {
                         continue;
                     }
                     if (!dsMatchedKeys.Any(candidate =>
-                            Rfc5011Store.KeyIdentity(candidate) == Rfc5011Store.KeyIdentity(key))) {
+                            RecordIdentity(candidate) == RecordIdentity(key))) {
                         dsMatchedKeys.Add(key);
                     }
                     break;
@@ -613,6 +613,9 @@ namespace DnsClientX {
                 ? DnsSecValidationResult.Bogus($"The signature for {rrset.Name} {rrset.Type} failed cryptographic verification.")
                 : DnsSecValidationResult.Indeterminate($"No supported signing algorithm/key was available for {rrset.Name} {rrset.Type}.");
         }
+
+        // Unlike the RFC 5011 identity this includes the flags, which change the key tag and DS digest.
+        private static string RecordIdentity(DnsSecKey key) => $"{key.Flags}:{Rfc5011Store.KeyIdentity(key)}";
 
         private bool LimitReached => _failedVerifications >= MaxFailedVerifications || _verifications >= MaxVerifications;
 

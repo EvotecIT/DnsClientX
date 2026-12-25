@@ -15,6 +15,7 @@ public class DnsSecIndependentVectorTests {
     [InlineData(DnsSecIndependentVectors.Caa, "example.com", DnsRecordType.CAA)]
     [InlineData(DnsSecIndependentVectors.RepeatedMx, "example.com", DnsRecordType.MX)]
     [InlineData(DnsSecIndependentVectors.MixedCaseNsecNoData, "upper.example.com", DnsRecordType.AAAA)]
+    [InlineData(DnsSecIndependentVectors.NameErrorBelowEmptyNonTerminal, "foo.ent.example.com", DnsRecordType.A)]
     [InlineData(DnsSecIndependentVectors.NameError, "zzz.example.com", DnsRecordType.A)]
     public async Task ValidMessageIsSecure(string vector, string name, DnsRecordType type) {
         DnsSecValidationResult result = await ValidateAsync(await ParseAsync(vector), name, type);

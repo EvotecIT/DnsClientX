@@ -52,6 +52,8 @@ selector = signed("s1._domainkey.example.com.", "NSEC", "a.*.sub.example.com. TX
 sub = signed("sub.example.com.", "NSEC", "a.*.sub.example.com. A RRSIG NSEC")
 sub_wildcard = signed("a.*.sub.example.com.", "NSEC", "www.example.com. A RRSIG NSEC")
 last = signed("www.example.com.", "NSEC", "example.com. A RRSIG NSEC")
+to_ent = signed("example.com.", "NSEC", "a.ent.example.com. NS SOA RRSIG NSEC DNSKEY")
+below_ent = signed("a.ent.example.com.", "NSEC", "z.example.com. A RRSIG NSEC")
 mixed_case = signed("upper.example.com.", "NSEC", "WWW.Example.COM. A RRSIG NSEC")
 mx = signed("example.com.", "MX", "10 mail.example.com.", "20 mx.example.com.")
 repeated = dns.rrset.from_text("example.com.", 3600, "IN", "MX", "20 mx.example.com.")
@@ -76,6 +78,8 @@ vectors = {
                                   message("_domainkey.example.com.", "TXT", authority=apex + dmarc, rcode=3)),
     "WildcardNameError": ("NXDOMAIN for b.sub.example.com although *.sub.example.com exists as an empty non-terminal.",
                           message("b.sub.example.com.", "A", authority=sub + sub_wildcard, rcode=3)),
+    "NameErrorBelowEmptyNonTerminal": ("NXDOMAIN for foo.ent.example.com, where only a.ent.example.com exists.",
+                                       message("foo.ent.example.com.", "A", authority=to_ent + below_ent, rcode=3)),
     "NameError": ("NXDOMAIN for zzz.example.com, which does not exist.",
                   message("zzz.example.com.", "A", authority=apex + last, rcode=3)),
 }

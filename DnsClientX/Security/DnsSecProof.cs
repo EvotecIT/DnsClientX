@@ -84,26 +84,24 @@ namespace DnsClientX {
             }
             if (nsecs.Count == 0) return ProvesNsec3NameError(response, canonicalName);
 
-            string? closestEncloser = null;
-            foreach (string ancestor in Ancestors(canonicalName)) {
-                (string Owner, string Next, HashSet<ushort> Types) exact = nsecs.FirstOrDefault(item =>
-                    string.Equals(item.Owner, ancestor, StringComparison.Ordinal));
-                if (exact.Owner == null) continue;
-                if (IsDelegation(exact.Types) || exact.Types.Contains((ushort)DnsRecordType.DNAME)) return false;
-                closestEncloser = ancestor;
-                break;
+            // A delegation or DNAME above the name means that this zone cannot deny it.
+            if (nsecs.Any(item => (IsDelegation(item.Types) || item.Types.Contains((ushort)DnsRecordType.DNAME))
+                && DnsSecValidationEngine.IsNameWithinZone(canonicalName, item.Owner))) {
+                return false;
             }
-            if (closestEncloser == null) return false;
+            // A record at or below a name proves that the name exists, if only as an empty non-terminal
+            // (RFC 4592 section 2.2.2, RFC 8020). The nearest such ancestor is the closest encloser.
+            bool Exists(string candidate) => nsecs.Any(item => DnsSecValidationEngine.IsNameWithinZone(item.Owner, candidate)
+                || DnsSecValidationEngine.IsNameWithinZone(item.Next, candidate));
+            string? closestEncloser = Ancestors(canonicalName).FirstOrDefault(Exists);
+            if (closestEncloser == null || closestEncloser == canonicalName) {
+                return false;
+            }
             string nextCloser = NextCloserName(canonicalName, closestEncloser);
             string wildcard = closestEncloser == "." ? "*." : "*." + closestEncloser;
-            // A record at or below either name proves that it exists, if only as an empty non-terminal,
-            // even when an NSEC interval spans it (RFC 4592 section 2.2.2, RFC 8020).
-            if (nsecs.Any(item => Exists(item.Owner) || Exists(item.Next))) return false;
-            return nsecs.Any(item => Covers(item.Owner, item.Next, nextCloser)) &&
+            return !Exists(wildcard) &&
+                   nsecs.Any(item => Covers(item.Owner, item.Next, nextCloser)) &&
                    nsecs.Any(item => Covers(item.Owner, item.Next, wildcard));
-
-            bool Exists(string existing) => DnsSecValidationEngine.IsNameWithinZone(existing, nextCloser)
-                || DnsSecValidationEngine.IsNameWithinZone(existing, wildcard);
         }
 
         private static bool ProvesNsec3NoData(DnsResponse response, string name, DnsRecordType type, out bool optOut) {
