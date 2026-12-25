@@ -107,26 +107,40 @@ namespace DnsClientX {
             WriteUInt16(output, signature.KeyTag);
             WriteBytes(output, DnsWireNameCodec.ToCanonicalWire(signature.SignerName));
 
-            string canonicalOwner = SignedOwner(signature.Owner, signature.Labels);
-            var canonicalRecords = new List<byte[]>();
+            byte[] canonicalOwner = DnsWireNameCodec.ToCanonicalWire(SignedOwner(signature.Owner, signature.Labels));
+            var canonicalRdata = new List<byte[]>();
             foreach (DnsWireResourceRecord record in records) {
                 if (record.Type != signature.TypeCovered || record.Class != signature.RecordClass ||
                     !string.Equals(DnsWireNameCodec.Canonical(record.Name), signature.Owner, StringComparison.Ordinal)) continue;
-                byte[] rdata = CanonicalRdata(message, record);
-                using var rr = new MemoryStream();
-                WriteBytes(rr, DnsWireNameCodec.ToCanonicalWire(canonicalOwner));
-                WriteUInt16(rr, (ushort)record.Type);
-                WriteUInt16(rr, record.Class);
-                WriteUInt32(rr, signature.OriginalTtl);
-                WriteUInt16(rr, checked((ushort)rdata.Length));
-                WriteBytes(rr, rdata);
-                canonicalRecords.Add(rr.ToArray());
+                canonicalRdata.Add(CanonicalRdata(message, record));
             }
 
-            if (canonicalRecords.Count == 0) throw new DnsClientException("The RRSIG does not cover a matching RRset.");
-            canonicalRecords.Sort(ByteArrayComparer.Instance);
-            foreach (byte[] rr in canonicalRecords) WriteBytes(output, rr);
+            if (canonicalRdata.Count == 0) throw new DnsClientException("The RRSIG does not cover a matching RRset.");
+            WriteCanonicalRrset(output, canonicalOwner, signature.TypeCovered, signature.RecordClass,
+                signature.OriginalTtl, canonicalRdata);
             return output.ToArray();
+        }
+
+        /// <summary>
+        /// Writes an RRset in the order it is signed. RFC 4034 section 6.3 compares RDATA alone, without
+        /// its length field, and signs a repeated record once.
+        /// </summary>
+        internal static void WriteCanonicalRrset(Stream output, byte[] owner, DnsRecordType type, ushort recordClass,
+            uint ttl, List<byte[]> canonicalRdata) {
+            canonicalRdata.Sort(ByteArrayComparer.Instance);
+            byte[]? previous = null;
+            foreach (byte[] rdata in canonicalRdata) {
+                if (previous != null && ByteArrayComparer.Instance.Compare(previous, rdata) == 0) {
+                    continue;
+                }
+                previous = rdata;
+                WriteBytes(output, owner);
+                WriteUInt16(output, (ushort)type);
+                WriteUInt16(output, recordClass);
+                WriteUInt32(output, ttl);
+                WriteUInt16(output, checked((ushort)rdata.Length));
+                WriteBytes(output, rdata);
+            }
         }
 
         internal static byte[] CanonicalRdata(byte[] message, DnsWireResourceRecord record) {
@@ -186,6 +200,10 @@ namespace DnsClientX {
                     WriteCanonicalName(output, reader.ReadName());
                     break;
                 case DnsRecordType.NSEC:
+                    // RFC 6840 section 5.1: the next name is signed with the case it was published in.
+                    WriteBytes(output, DnsWireNameCodec.ToWire(reader.ReadName()));
+                    WriteBytes(output, reader.ReadBytes(reader.End - reader.Position));
+                    break;
                 case DnsRecordType.NXT:
                     WriteCanonicalName(output, reader.ReadName());
                     WriteBytes(output, reader.ReadBytes(reader.End - reader.Position));

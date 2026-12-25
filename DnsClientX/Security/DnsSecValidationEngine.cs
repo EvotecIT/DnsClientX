@@ -7,6 +7,14 @@ using System.Threading.Tasks;
 
 namespace DnsClientX {
     internal sealed partial class DnsSecValidationEngine {
+        // Key tags are not unique, so a hostile zone can force every signature to be tried with every
+        // key (CVE-2023-50387). Both limits cover the whole chain checked for one response. Honest zones
+        // only fail on a rare tag collision or a stale signature.
+        internal const int MaxFailedVerifications = 16;
+        internal const int MaxVerifications = 512;
+        internal const string LimitMessage = "The response needs more DNSSEC signature and key checks than validation allows.";
+        private int _verifications;
+        private int _failedVerifications;
         private readonly Func<string, DnsRecordType, CancellationToken, Task<DnsResponse>> _lookup;
         private readonly DateTimeOffset _now;
         private readonly bool _useCurrentTime;
@@ -235,9 +243,11 @@ namespace DnsClientX {
                 string.Equals(DnsWireNameCodec.Canonical(record.Name), zone, StringComparison.Ordinal)).ToArray();
             var observedSepKeys = new List<DnsSecKey>();
             var keys = new List<DnsSecKey>();
+            var identities = new HashSet<string>(StringComparer.Ordinal);
             foreach (DnsWireResourceRecord record in keyRecords) {
                 if (!DnsSecWire.TryReadKey(keyResponse.WireMessage, record, out DnsSecKey key)
-                    || (key.Flags & 0x0100) == 0) continue;
+                    || (key.Flags & 0x0100) == 0
+                    || !identities.Add(RecordIdentity(key))) continue;
                 observedSepKeys.Add(key);
                 if ((key.Flags & 0x0080) == 0) keys.Add(key);
             }
@@ -277,6 +287,10 @@ namespace DnsClientX {
                             == DnsSecValidationStatus.Secure) {
                             verifiedRevocations.Add(Rfc5011Store.KeyIdentity(key));
                         }
+                    }
+                    // An unfinished check could miss a revocation or a signer, so it must not count as a refresh.
+                    if (LimitReached) {
+                        return ZoneKeysResult.Bogus(LimitMessage);
                     }
                     uint originalTtl = keyRecords.Min(record => record.RawTtl);
                     DateTimeOffset signatureExpiration = keySignatures.Count == 0
@@ -340,11 +354,18 @@ namespace DnsClientX {
                     supportedCombination = true;
                 }
                 foreach (DnsSecKey key in keys.Where(item => item.KeyTag == keyTag && item.Algorithm == algorithm)) {
+                    if (LimitReached) {
+                        return ZoneKeysResult.Bogus(LimitMessage);
+                    }
                     if (!DnsSecCrypto.TryComputeDsDigest(zone, key, digestType, out byte[] actual)) continue;
-                    if (actual.SequenceEqual(expected) && !dsMatchedKeys.Any(candidate =>
-                            Rfc5011Store.KeyIdentity(candidate) == Rfc5011Store.KeyIdentity(key))) {
+                    if (!RecordVerification(actual.SequenceEqual(expected))) {
+                        continue;
+                    }
+                    if (!dsMatchedKeys.Any(candidate =>
+                            RecordIdentity(candidate) == RecordIdentity(key))) {
                         dsMatchedKeys.Add(key);
                     }
+                    break;
                 }
             }
             if (dsMatchedKeys.Count > 0) {
@@ -570,15 +591,23 @@ namespace DnsClientX {
                     timeFailure = true;
                     continue;
                 }
+                if (LimitReached) {
+                    return DnsSecValidationResult.Bogus(LimitMessage);
+                }
                 byte[] data;
                 try {
                     data = DnsSecWire.BuildSignedData(response.WireMessage, signature, DnsSecWire.Records(response));
                 } catch (DnsClientException ex) {
                     return DnsSecValidationResult.Bogus(ex.Message);
                 }
-                if (candidates.Any(key => DnsSecCrypto.Verify(key, data, signature.Signature, _signatureVerifier))) {
-                    RecordAuthenticatedLifetime(response, rrset, signature);
-                    return DnsSecValidationResult.Secure($"Validated {rrset.Name} {rrset.Type} with key tag {signature.KeyTag}.");
+                foreach (DnsSecKey key in candidates) {
+                    if (LimitReached) {
+                        return DnsSecValidationResult.Bogus(LimitMessage);
+                    }
+                    if (RecordVerification(DnsSecCrypto.Verify(key, data, signature.Signature, _signatureVerifier))) {
+                        RecordAuthenticatedLifetime(response, rrset, signature);
+                        return DnsSecValidationResult.Secure($"Validated {rrset.Name} {rrset.Type} with key tag {signature.KeyTag}.");
+                    }
                 }
             }
             if (timeFailure) return DnsSecValidationResult.Bogus($"Every supported signature for {rrset.Name} {rrset.Type} is outside its validity interval.");
@@ -587,6 +616,19 @@ namespace DnsClientX {
             return supported
                 ? DnsSecValidationResult.Bogus($"The signature for {rrset.Name} {rrset.Type} failed cryptographic verification.")
                 : DnsSecValidationResult.Indeterminate($"No supported signing algorithm/key was available for {rrset.Name} {rrset.Type}.");
+        }
+
+        // Unlike the RFC 5011 identity this includes the flags, which change the key tag and DS digest.
+        private static string RecordIdentity(DnsSecKey key) => $"{key.Flags}:{Rfc5011Store.KeyIdentity(key)}";
+
+        private bool LimitReached => _failedVerifications >= MaxFailedVerifications || _verifications >= MaxVerifications;
+
+        private bool RecordVerification(bool succeeded) {
+            _verifications++;
+            if (!succeeded) {
+                _failedVerifications++;
+            }
+            return succeeded;
         }
 
         private static List<DnsSecSignature> ReadSignatures(DnsResponse response, string owner,

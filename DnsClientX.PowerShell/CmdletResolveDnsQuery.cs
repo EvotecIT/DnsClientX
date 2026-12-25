@@ -534,7 +534,10 @@ namespace DnsClientX.PowerShell {
             string types = string.Join(", ", record.Questions.Select(q => q.Type).Distinct());
             string source = record.Questions.Length > 0 ? record.Questions[0].HostName ?? string.Empty : string.Empty;
 
-            if (record.Status == DnsResponseCode.NoError) {
+            // The records are still returned, so a failed validation must not look like an ordinary success.
+            bool unauthenticated = record.DnsSecValidationStatus == DnsSecValidationStatus.Bogus
+                || record.DnsSecValidationStatus == DnsSecValidationStatus.Indeterminate;
+            if (record.Status == DnsResponseCode.NoError && !unauthenticated) {
                 WriteVerbose($"Query successful for {names} with type {types}, {source} (retries {record.RetryCount})");
             } else {
                 string[] diagnostics = DnsResponseTextFormatter.BuildDiagnosticLines(record);

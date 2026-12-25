@@ -40,8 +40,13 @@ internal sealed partial class DnsSecValidationEngine {
                 || !DnsSecCrypto.IsSupportedAlgorithm((byte)anchor.Algorithm, _signatureVerifier)) continue;
             supported = true;
             foreach (DnsSecKey key in keys.Where(key => key.KeyTag == anchor.KeyTag && key.Algorithm == (byte)anchor.Algorithm)) {
+                if (LimitReached) {
+                    return ZoneKeysResult.Bogus(LimitMessage);
+                }
                 if (!DnsSecCrypto.TryComputeDsDigest(zone, key, anchor.DigestType, out byte[] digest)
-                    || !string.Equals(ToHex(digest), anchor.Digest, StringComparison.Ordinal)) continue;
+                    || !RecordVerification(string.Equals(ToHex(digest), anchor.Digest, StringComparison.Ordinal))) {
+                    continue;
+                }
                 DnsSecValidationResult verified = VerifyRrset(response, rrset, signatures, new[] { key });
                 if (verified.Status != DnsSecValidationStatus.Secure) { signatureFailure = verified; continue; }
                 _authenticatedZoneAnchors.Add(item);

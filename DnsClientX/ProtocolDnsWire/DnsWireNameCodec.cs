@@ -100,6 +100,16 @@ namespace DnsClientX {
             return escapes % 2 == 0;
         }
 
+        /// <summary>Encodes a name read from a message without changing the case of its labels.</summary>
+        internal static byte[] ToWire(string name) {
+            var output = new List<byte>();
+            foreach (byte[] label in EncodeLabels(name)) {
+                AppendLabel(output, label);
+            }
+            output.Add(0);
+            return output.ToArray();
+        }
+
         internal static byte[] ToCanonicalWire(string name) {
             if (name == null) throw new ArgumentNullException(nameof(name));
             if (name.IndexOf('\\') >= 0) return EscapedPresentationToCanonicalWire(name);

@@ -11,6 +11,9 @@ namespace DnsClientX {
 
         private DnsSecValidationResult CompleteValidation(DnsResponse response, DnsSecValidationResult result) {
             if (result.Status != DnsSecValidationStatus.Secure) response.DnsSecCompactDenial = false;
+            if (LimitReached && result.Status == DnsSecValidationStatus.Indeterminate) {
+                return DnsSecValidationResult.Bogus(LimitMessage);
+            }
             if ((result.Status == DnsSecValidationStatus.Secure || result.Status == DnsSecValidationStatus.Insecure)
                 && _authenticatedZoneAnchors.Any(anchor => !anchor.Anchor.IsValidAt(ValidationTime) || (anchor.Anchor.Flags & 0x0080) != 0)) {
                 response.DnsSecCompactDenial = false;
