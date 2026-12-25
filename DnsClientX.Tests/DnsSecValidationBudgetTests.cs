@@ -57,6 +57,55 @@ public class DnsSecValidationBudgetTests {
         Assert.Equal(DnsSecValidationEngine.LimitMessage, result.Message);
     }
 
+    /// <summary>Digest comparisons with a configured anchor count towards the limit too.</summary>
+    [Fact]
+    public async Task CollidingKeysForAConfiguredAnchorStopAtTheFailureLimit() {
+        var verifier = new CountingVerifier();
+        var key = new DnsSecKey(Zone, 257, 3, (byte)DnsKeyAlgorithm.ED25519, verifier.GenuineKey);
+        DnsResponse keys = KeyResponse(Zone, CollidingKeys(verifier.GenuineKey, 60), key.KeyTag);
+        DnsResponse answer = Message(Zone, DnsRecordType.A, new[] { new byte[] { 192, 0, 2, 1 } },
+            new[] { Signature(DnsRecordType.A, 2, Zone, key.KeyTag, true) });
+        var engine = new DnsSecValidationEngine((_, _, _) => Task.FromResult(keys), Now,
+            signatureVerifier: verifier, zoneTrustAnchors: new[] { Anchor(key) });
+
+        DnsSecValidationResult result = await engine.ValidateAsync(answer, Zone, DnsRecordType.A, CancellationToken.None);
+
+        Assert.Equal(DnsSecValidationStatus.Bogus, result.Status);
+        Assert.Equal(DnsSecValidationEngine.LimitMessage, result.Message);
+        Assert.Equal(0, verifier.Calls);
+    }
+
+    /// <summary>A root observation whose revocation check was cut short is not saved as a completed refresh.</summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(200, false)]
+    public async Task UnfinishedRevocationCheckLeavesTheTrustAnchorStoreUnchanged(int falseSignatures, bool saved) {
+        using var fixture = new DnsSecSignedFixture();
+        var verifier = new CountingVerifier();
+        var active = new DnsSecKey(".", 257, 3, (byte)DnsKeyAlgorithm.ED25519, verifier.GenuineKey);
+        var revoked = new DnsSecKey(".", 385, 3, active.Algorithm, Enumerable.Repeat((byte)9, 32).ToArray());
+        File.WriteAllText(fixture.AnchorPath, DnsClientXJsonSerializer.Serialize(new Rfc5011StateFile {
+            LastSuccessfulRefreshUtc = Now.AddDays(-1),
+            Keys = new[] { active, revoked }.Select(key => new Rfc5011StateKey {
+                Id = Rfc5011Store.KeyIdentity(key), KeyTag = key.KeyTag, Flags = 257, Protocol = 3, Algorithm = key.Algorithm,
+                PublicKey = Convert.ToBase64String(key.PublicKey), State = DnsSecTrustAnchorState.Valid,
+                FirstSeenUtc = Now.AddDays(-60), LastSeenUtc = Now.AddDays(-1)
+            }).ToList()
+        }));
+        string before = File.ReadAllText(fixture.AnchorPath);
+        DnsResponse keys = Message(".", DnsRecordType.DNSKEY,
+            new[] { active, revoked }.Select(key => new byte[] { 1, (byte)key.Flags, 3, 15 }.Concat(key.PublicKey).ToArray()),
+            new[] { Signature(DnsRecordType.DNSKEY, 0, ".", active.KeyTag, true) }
+                .Concat(Enumerable.Repeat(Signature(DnsRecordType.DNSKEY, 0, ".", revoked.KeyTag, false), falseSignatures)));
+        var engine = new DnsSecValidationEngine((_, _, _) => Task.FromResult(keys), Now,
+            trustAnchorStorePath: fixture.AnchorPath, signatureVerifier: verifier);
+
+        DnsSecValidationResult result = await engine.ValidateAsync(keys, ".", DnsRecordType.DNSKEY, CancellationToken.None);
+
+        Assert.Equal(saved ? DnsSecValidationStatus.Secure : DnsSecValidationStatus.Bogus, result.Status);
+        Assert.Equal(saved, before != File.ReadAllText(fixture.AnchorPath));
+    }
+
     /// <summary>Records that share a public key but not their flags are different keys, in either order.</summary>
     [Theory]
     [InlineData(0, 1)]
@@ -80,7 +129,7 @@ public class DnsSecValidationBudgetTests {
     private static Task<DnsSecValidationResult> ValidateAsync(CountingVerifier verifier, int collidingKeys, int falseSignatures, bool genuine) {
         var zoneKey = new DnsSecKey(Zone, 257, 3, (byte)DnsKeyAlgorithm.ED25519, verifier.GenuineKey);
         List<byte[]> keys = CollidingKeys(verifier.GenuineKey, collidingKeys);
-        keys.Add(verifier.GenuineKey);
+        keys.Insert(genuine ? keys.Count : 0, verifier.GenuineKey);
         DnsResponse keyResponse = KeyResponse(Zone, keys, zoneKey.KeyTag);
         IEnumerable<byte[]> signatures = Enumerable.Repeat(Signature(DnsRecordType.A, 2, Zone, zoneKey.KeyTag, false), falseSignatures);
         if (!genuine) {

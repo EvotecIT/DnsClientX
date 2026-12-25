@@ -288,6 +288,10 @@ namespace DnsClientX {
                             verifiedRevocations.Add(Rfc5011Store.KeyIdentity(key));
                         }
                     }
+                    // An unfinished check could miss a revocation or a signer, so it must not count as a refresh.
+                    if (LimitReached) {
+                        return ZoneKeysResult.Bogus(LimitMessage);
+                    }
                     uint originalTtl = keyRecords.Min(record => record.RawTtl);
                     DateTimeOffset signatureExpiration = keySignatures.Count == 0
                         ? _now
