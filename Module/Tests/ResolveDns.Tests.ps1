@@ -24,4 +24,20 @@ Describe 'Resolve-Dns cmdlet' {
         } finally { $peer.Dispose() }
     }
 
+    It 'Warns when DNSSEC validation fails and still returns the records' {
+        $anchor = [DnsClientX.DnsSecZoneTrustAnchor]::new('example.com',
+            [DnsClientX.DnsSecTrustAnchor]::new(1, [DnsClientX.DnsKeyAlgorithm]::RSASHA256, 2, ('0' * 64)))
+        $peer = [DnsWorkflowServer]::new()
+        try {
+            $options = @{ Name = 'example.com'; Server = '127.0.0.1'; Port = $peer.Port; RetryCount = 1; FullResponse = $true; WarningAction = 'SilentlyContinue' }
+            $result = Resolve-Dns @options -ValidateDnsSec -DnsSecTrustAnchors $anchor -WarningVariable failed
+            $result.DnsSecValidationStatus | Should -Be ([DnsClientX.DnsSecValidationStatus]::Bogus)
+            $result.Answers[0].Data | Should -Be '192.0.2.10'
+            @($failed).Count | Should -Be 1
+            "$failed" | Should -Match 'DNSSEC bogus'
+
+            $null = Resolve-Dns @options -WarningVariable ordinary
+            @($ordinary).Count | Should -Be 0
+        } finally { $peer.Dispose() }
+    }
 }

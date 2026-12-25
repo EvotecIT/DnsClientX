@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 
@@ -220,6 +221,7 @@ namespace DnsClientX {
             }
 
             var verifiedOwners = new HashSet<string>(StringComparer.Ordinal);
+            int failures = 0;
             foreach (RrsigRecord sig in dnskeySignatures) {
                 if (!TryCanonicalName(sig.Name, out string owner) ||
                     !TryCanonicalName(sig.SignerName, out string signer) || signer != owner ||
@@ -230,7 +232,7 @@ namespace DnsClientX {
 
                 DnsKeyRecord[] rrset = dnsKeys.Where(k =>
                     TryCanonicalName(k.Name, out string keyOwner) && keyOwner == owner).ToArray();
-                if (rrset.Length > 0 && VerifyDnskeyRrsig(sig, rrset)) {
+                if (rrset.Length > 0 && VerifyDnskeyRrsig(sig, rrset, ref failures)) {
                     verifiedOwners.Add(owner);
                 }
             }
@@ -273,6 +275,10 @@ namespace DnsClientX {
                         .Equals(ds.Digest, StringComparison.OrdinalIgnoreCase)) {
                         digestMatches = true;
                         break;
+                    }
+                    if (++failures >= DnsSecValidationEngine.MaxFailedVerifications) {
+                        message = DnsSecValidationEngine.LimitMessage;
+                        return false;
                     }
                 }
 
@@ -510,45 +516,27 @@ namespace DnsClientX {
             BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(16), rrsig.KeyTag);
             Buffer.BlockCopy(signerName, 0, header, 18, signerName.Length);
 
-            var rrBytes = new List<byte[]>();
+            var canonicalRdata = new List<byte[]>();
             foreach (DnsKeyRecord key in dnsKeys) {
-                byte[] owner = DomainToWireFormat(key.Name);
                 byte[] rdata = new byte[4 + key.PublicKey.Length];
                 BinaryPrimitives.WriteUInt16BigEndian(rdata, key.Flags);
                 rdata[2] = key.Protocol;
                 rdata[3] = (byte)key.Algorithm;
                 Buffer.BlockCopy(key.PublicKey, 0, rdata, 4, key.PublicKey.Length);
-                byte[] rr = new byte[owner.Length + 10 + rdata.Length];
-                int pos = 0;
-                Buffer.BlockCopy(owner, 0, rr, pos, owner.Length);
-                pos += owner.Length;
-                BinaryPrimitives.WriteUInt16BigEndian(rr.AsSpan(pos), (ushort)DnsRecordType.DNSKEY);
-                pos += 2;
-                BinaryPrimitives.WriteUInt16BigEndian(rr.AsSpan(pos), 1);
-                pos += 2;
-                BinaryPrimitives.WriteUInt32BigEndian(rr.AsSpan(pos), (uint)rrsig.OriginalTtl);
-                pos += 4;
-                BinaryPrimitives.WriteUInt16BigEndian(rr.AsSpan(pos), (ushort)rdata.Length);
-                pos += 2;
-                Buffer.BlockCopy(rdata, 0, rr, pos, rdata.Length);
-                rrBytes.Add(rr);
+                canonicalRdata.Add(rdata);
             }
 
-            rrBytes.Sort(ByteArrayComparer.Instance);
-
-            int totalLength = header.Length + rrBytes.Sum(r => r.Length);
-            byte[] data = new byte[totalLength];
-            Buffer.BlockCopy(header, 0, data, 0, header.Length);
-            int offset = header.Length;
-            foreach (byte[] rr in rrBytes) {
-                Buffer.BlockCopy(rr, 0, data, offset, rr.Length);
-                offset += rr.Length;
-            }
-
-            return data;
+            using var output = new MemoryStream();
+            output.Write(header, 0, header.Length);
+            DnsSecWire.WriteCanonicalRrset(output, DomainToWireFormat(rrsig.Name), DnsRecordType.DNSKEY, 1,
+                (uint)rrsig.OriginalTtl, canonicalRdata);
+            return output.ToArray();
         }
 
-        private static bool VerifyDnskeyRrsig(RrsigRecord rrsig, IReadOnlyCollection<DnsKeyRecord> dnsKeys) {
+        private static bool VerifyDnskeyRrsig(RrsigRecord rrsig, IReadOnlyCollection<DnsKeyRecord> dnsKeys, ref int failures) {
+            if (failures >= DnsSecValidationEngine.MaxFailedVerifications) {
+                return false;
+            }
             byte[] data = BuildDnskeySignedData(rrsig, dnsKeys);
             foreach (DnsKeyRecord key in dnsKeys) {
                 ushort tag = ComputeKeyTag(key.Flags, key.Protocol, key.Algorithm, key.PublicKey);
@@ -561,25 +549,12 @@ namespace DnsClientX {
                 if (DnsSecCrypto.Verify(dnssecKey, data, rrsig.Signature)) {
                     return true;
                 }
+                if (++failures >= DnsSecValidationEngine.MaxFailedVerifications) {
+                    return false;
+                }
             }
 
             return false;
-        }
-
-        private sealed class ByteArrayComparer : IComparer<byte[]> {
-            internal static readonly ByteArrayComparer Instance = new();
-
-            public int Compare(byte[]? x, byte[]? y) {
-                if (x is null && y is null) return 0;
-                if (x is null) return -1;
-                if (y is null) return 1;
-                int len = Math.Min(x.Length, y.Length);
-                for (int i = 0; i < len; i++) {
-                    int cmp = x[i].CompareTo(y[i]);
-                    if (cmp != 0) return cmp;
-                }
-                return x.Length.CompareTo(y.Length);
-            }
         }
 
         /// <summary>

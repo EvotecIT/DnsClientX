@@ -96,8 +96,14 @@ namespace DnsClientX {
             if (closestEncloser == null) return false;
             string nextCloser = NextCloserName(canonicalName, closestEncloser);
             string wildcard = closestEncloser == "." ? "*." : "*." + closestEncloser;
+            // A record at or below either name proves that it exists, if only as an empty non-terminal,
+            // even when an NSEC interval spans it (RFC 4592 section 2.2.2, RFC 8020).
+            if (nsecs.Any(item => Exists(item.Owner) || Exists(item.Next))) return false;
             return nsecs.Any(item => Covers(item.Owner, item.Next, nextCloser)) &&
                    nsecs.Any(item => Covers(item.Owner, item.Next, wildcard));
+
+            bool Exists(string existing) => DnsSecValidationEngine.IsNameWithinZone(existing, nextCloser)
+                || DnsSecValidationEngine.IsNameWithinZone(existing, wildcard);
         }
 
         private static bool ProvesNsec3NoData(DnsResponse response, string name, DnsRecordType type, out bool optOut) {
