@@ -93,7 +93,7 @@ namespace DnsClientX {
             DnsRecordType type,
             bool requireTerminal,
             CancellationToken cancellationToken) {
-            bool insecure = false;
+            DnsSecValidationResult? insecure = null;
             foreach (IGrouping<RrsetKey, DnsWireResourceRecord> rrset in rrsets) {
                 if (rrset.Key.Type == DnsRecordType.CNAME
                     && ReadSignatures(response, rrset.Key.Name, rrset.Key.Type, rrset.Key.Class).Count == 0
@@ -108,7 +108,7 @@ namespace DnsClientX {
                 }
                 DnsSecValidationResult result = await ValidateAnswerRrsetAsync(response, rrset.Key, cancellationToken).ConfigureAwait(false);
                 if (result.Status == DnsSecValidationStatus.Bogus || result.Status == DnsSecValidationStatus.Indeterminate) return result;
-                insecure |= result.Status == DnsSecValidationStatus.Insecure;
+                if (result.Status == DnsSecValidationStatus.Insecure) insecure ??= result;
             }
 
             bool rejectedDname = false;
@@ -138,21 +138,17 @@ namespace DnsClientX {
                 if (string.Equals(DnsWireNameCodec.Canonical(name), finalName, StringComparison.Ordinal)) {
                     return DnsSecValidationResult.Indeterminate("The answer did not redirect the iterative query to another name.");
                 }
-                return insecure
-                    ? DnsSecValidationResult.Insecure("The authenticated alias crosses an unsigned delegation.")
-                    : DnsSecValidationResult.Secure("The iterative alias segment was authenticated.");
+                return insecure ?? DnsSecValidationResult.Secure("The iterative alias segment was authenticated.");
             }
             if (!terminal) {
                 DnsSecValidationResult denial = await ValidateNegativeAsync(response, finalName, type, cancellationToken).ConfigureAwait(false);
                 if (denial.Status == DnsSecValidationStatus.Bogus || denial.Status == DnsSecValidationStatus.Indeterminate) return denial;
-                insecure |= denial.Status == DnsSecValidationStatus.Insecure;
+                if (denial.Status == DnsSecValidationStatus.Insecure) insecure ??= denial;
             }
 
-            return insecure
-                ? DnsSecValidationResult.Insecure("A secure delegation chain proved that at least one answer zone is unsigned.")
-                : DnsSecValidationResult.Secure(terminal
-                    ? "The complete answer and delegation chains were validated to a configured trust anchor."
-                    : "The canonical-name chain and authenticated denial for its final target were validated.");
+            return insecure ?? DnsSecValidationResult.Secure(terminal
+                ? "The complete answer and delegation chains were validated to a configured trust anchor."
+                : "The canonical-name chain and authenticated denial for its final target were validated.");
         }
 
         private async Task<DnsSecValidationResult> ValidateAnswerRrsetAsync(DnsResponse response, RrsetKey rrset,
@@ -470,12 +466,13 @@ namespace DnsClientX {
                 if (!authenticated) continue;
 
                 DnsResponse restricted = RestrictDenialResponse(response, candidate.Value, candidate.Key);
-                if (DnsSecProof.ExceedsNsec3Iterations(restricted, out bool consistent)) {
-                    return DnsSecValidationResult.Insecure($"The NSEC3 records of {candidate.Key} use more than {DnsSecProof.MaxSupportedNsec3Iterations} hash iterations (RFC 9276).");
-                }
+                bool exceeded = DnsSecProof.ExceedsNsec3Iterations(restricted, out bool consistent);
                 if (!consistent) {
                     bestFailure = DnsSecValidationResult.Bogus($"The NSEC3 records of {candidate.Key} use different hash parameters.");
                     continue;
+                }
+                if (exceeded) {
+                    return DnsSecValidationResult.Insecure($"The NSEC3 records of {candidate.Key} use more than {DnsSecProof.MaxSupportedNsec3Iterations} hash iterations (RFC 9276).");
                 }
                 if (proves(restricted)) return DnsSecValidationResult.Secure(successMessage);
             }
@@ -588,6 +585,10 @@ namespace DnsClientX {
                     ZoneKeysResult result = await ValidateUnsignedDelegationAsync(current, response, cancellationToken).ConfigureAwait(false);
                     if (result.Status == DnsSecValidationStatus.Insecure) return DnsSecValidationResult.Insecure(result.Message);
                     if (result.Status == DnsSecValidationStatus.Bogus) return DnsSecValidationResult.Bogus(result.Message);
+                } else if (type != DnsRecordType.DS || current != DnsWireNameCodec.Canonical(name)) {
+                    // Nobody here can check a zone with only unknown algorithms, signed answer or not. Its DS records belong to the parent.
+                    ZoneKeysResult keys = await GetZoneKeysAsync(current, cancellationToken).ConfigureAwait(false);
+                    if (keys.Status == DnsSecValidationStatus.Insecure) return DnsSecValidationResult.Insecure(keys.Message);
                 }
                 current = DnsWireNameCodec.ParentName(current);
             }

@@ -22,6 +22,7 @@ public class DnsSecIndependentVectorTests {
     [InlineData(DnsSecIndependentVectors.Nsec3NameError, "missing.example.com", DnsRecordType.A)]
     [InlineData(DnsSecIndependentVectors.Nsec3FiftyIterations, "missing.example.com", DnsRecordType.A)]
     [InlineData(DnsSecIndependentVectors.Nsec3WildcardNoData, "missing.example.com", DnsRecordType.AAAA)]
+    [InlineData(DnsSecIndependentVectors.Nsec3NoDataWithUnknownFlags, "www.example.com", DnsRecordType.AAAA)]
     public async Task ValidMessageIsSecure(string vector, string name, DnsRecordType type) {
         DnsSecValidationResult result = await ValidateAsync(await ParseAsync(vector), name, type);
 
@@ -45,6 +46,7 @@ public class DnsSecIndependentVectorTests {
     [InlineData(DnsSecIndependentVectors.WildcardNoDataForExistingType, "x.wild.example.com", DnsRecordType.A)]
     [InlineData(DnsSecIndependentVectors.Nsec3WildcardNoDataForExistingType, "missing.example.com", DnsRecordType.A)]
     [InlineData(DnsSecIndependentVectors.Nsec3MixedParameters, "missing.example.com", DnsRecordType.A)]
+    [InlineData(DnsSecIndependentVectors.Nsec3MixedIterations, "missing.example.com", DnsRecordType.A)]
     public async Task IncompleteDenialIsNotAccepted(string vector, string name, DnsRecordType type) {
         DnsSecValidationStatus status = (await ValidateAsync(await ParseAsync(vector), name, type)).Status;
 
@@ -60,6 +62,17 @@ public class DnsSecIndependentVectorTests {
     [InlineData(DnsSecIndependentVectors.DsEd25519, DnsSecValidationStatus.Indeterminate)]
     public async Task DelegationIsJudgedByItsUsableDigests(string delegation, DnsSecValidationStatus expected) {
         DnsSecValidationResult result = await ValidateAsync(await ParseAsync(DnsSecIndependentVectors.ChildA), "www.child.example.com", DnsRecordType.A, delegation);
+
+        Assert.True(result.Status == expected, $"{result.Status}: {result.Message}");
+        if (expected == DnsSecValidationStatus.Insecure) Assert.Contains("no supported algorithm or digest", result.Message);
+    }
+
+    /// <summary>An answer without signatures is only accepted from a zone that nobody here can check.</summary>
+    [Theory]
+    [InlineData(DnsSecIndependentVectors.DsUnknownDigest, DnsSecValidationStatus.Insecure)]
+    [InlineData(DnsSecIndependentVectors.DsSha1, DnsSecValidationStatus.Bogus)]
+    public async Task UnsignedAnswerNeedsAReason(string delegation, DnsSecValidationStatus expected) {
+        DnsSecValidationResult result = await ValidateAsync(await ParseAsync(DnsSecIndependentVectors.UnsignedChildA), "child.example.com", DnsRecordType.A, delegation);
 
         Assert.True(result.Status == expected, $"{result.Status}: {result.Message}");
     }

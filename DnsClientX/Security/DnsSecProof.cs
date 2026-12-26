@@ -22,8 +22,8 @@ namespace DnsClientX {
                 byte[] message = response.WireMessage;
                 int offset = record.RdataOffset;
                 int saltLength = message[offset + 4];
-                // Other hash algorithms are ignored (RFC 5155 section 8.1).
-                if (message[offset] != 1 || record.RdataLength < 5 + saltLength) continue;
+                // Other hash algorithms and unknown flags are ignored (RFC 5155 sections 8.1 and 8.2).
+                if (message[offset] != 1 || message[offset + 1] > 1 || record.RdataLength < 5 + saltLength) continue;
                 exceeded |= ((message[offset + 2] << 8) | message[offset + 3]) > MaxSupportedNsec3Iterations;
                 var parameters = new byte[3 + saltLength];
                 Buffer.BlockCopy(message, offset + 2, parameters, 0, parameters.Length);
