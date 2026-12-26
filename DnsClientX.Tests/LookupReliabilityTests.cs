@@ -26,6 +26,13 @@ public class LookupReliabilityTests {
             send(wrongId);
             send(wrongName);
             send(new byte[] { query[0], query[1] });
+            byte[] noQuestion = Answer(query);
+            noQuestion[2] |= 0x02;
+            noQuestion[5] = 0;
+            send(noQuestion);
+            byte[] otherOpcode = Answer(query);
+            otherOpcode[2] |= 0x22;
+            send(otherOpcode);
             send(Answer(query));
             send(Answer(query));
         });
@@ -113,6 +120,87 @@ public class LookupReliabilityTests {
         configuration.AdvancePastHostname("1.1.1.1");
         configuration.SelectHostNameStrategy();
         Assert.Equal("1.0.0.1", configuration.Hostname);
+    }
+
+    /// <summary>A policy rule moves on by its own servers, whatever the base list is using.</summary>
+    [Fact]
+    public void PolicyFailoverIgnoresTheBaseSelection() {
+        var rule = new SystemDnsPolicyRule("route", SystemDnsPolicySource.Local, new[] { ".corp.example" },
+            new[] { "192.0.2.2", "192.0.2.3" }, dnsSecValidationRequired: false, isSupported: true, diagnostic: null);
+        try {
+            SystemInformation.SetDnsServerProvider(() => new List<string> { "192.0.2.1", "192.0.2.2" });
+            SystemInformation.SetDnsPolicyProvider(() => new SystemDnsPolicyDiscoveryResult(new[] { rule }));
+            var configuration = new Configuration(DnsEndpoint.System, DnsSelectionStrategy.Failover);
+            Assert.Equal("192.0.2.2", configuration.CreateQuerySnapshot("host.corp.example").Hostname);
+            configuration.AdvancePastHostname("192.0.2.2");
+            configuration.AdvancePastHostname("192.0.2.2");
+            Assert.Equal("192.0.2.3", configuration.CreateQuerySnapshot("host.corp.example").Hostname);
+            Assert.Equal("192.0.2.1", configuration.CreateQuerySnapshot("outside.example").Hostname);
+            configuration.AdvancePastHostname("192.0.2.3");
+            Assert.Equal("192.0.2.2", configuration.CreateQuerySnapshot("host.corp.example").Hostname);
+        } finally {
+            SystemInformation.SetDnsServerProvider(null);
+            SystemInformation.SetDnsPolicyProvider(null);
+        }
+    }
+
+    /// <summary>A failed name in a batch reports the server that failed it.</summary>
+    [Fact]
+    public async Task BatchFailureKeepsItsServer() {
+        try {
+            ClientX.QueryDnsRequestOverride = (_, names, type, _) => {
+                DnsResponse failure = Response(names[0], type, DnsResponseCode.ServerFailure);
+                failure.AddServerDetails(new Configuration("192.0.2.9", DnsRequestFormat.DnsOverTLS).CreateQuerySnapshot());
+                throw new DnsClientException("No reply.", failure);
+            };
+            DnsResponse[] responses = await ClientX.QueryDns(new ResolveDnsRequest {
+                Names = new[] { "one.example", "two.example" }, RecordTypes = new[] { DnsRecordType.A },
+                Servers = new[] { "192.0.2.1" }, RetryCount = 1
+            });
+            Assert.All(responses, response => {
+                Assert.Equal("192.0.2.9", response.ServerAddress);
+                Assert.Equal("192.0.2.9", response.Questions[0].HostName);
+                Assert.Equal(Transport.Dot, response.UsedTransport);
+            });
+            Assert.Equal(new[] { "one.example", "two.example" }, responses.Select(response => response.Questions[0].Name));
+        } finally { ClientX.QueryDnsRequestOverride = null; }
+    }
+
+    /// <summary>EDNS options without a subnet are cached apart from a configured subnet.</summary>
+    [Fact]
+    public void CacheKeyFollowsTheSubnetThatIsSent() {
+        var configuration = new Configuration("192.0.2.1", DnsRequestFormat.DnsOverHttpsJSON) { Subnet = "192.0.2.0/24", EnableEdns = true };
+        string withSubnet = Key(configuration);
+        configuration.EdnsOptions = new EdnsOptions { EnableEdns = true, UdpBufferSize = configuration.UdpBufferSize };
+        Assert.NotEqual(withSubnet, Key(configuration));
+    }
+
+    /// <summary>A canceled caller returns at once, while its unanswered query still counts against the endpoint limit.</summary>
+    [Fact]
+    public async Task CanceledStreamQueryKeepsItsEndpointSlot() {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try {
+            using var resolver = new DnsMultiResolver(new[] {
+                new DnsResolverEndpoint { Host = "127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port, Transport = Transport.Tcp }
+            }, new MultiResolverOptions { EnableResponseCache = true, PerEndpointMaxInFlight = 1, DefaultTimeout = TimeSpan.FromSeconds(10) });
+            using var caller = new CancellationTokenSource();
+            Task<DnsResponse> first = resolver.QueryAsync("first.example", DnsRecordType.A, caller.Token);
+            using TcpClient peer = await listener.AcceptTcpClientAsync();
+            NetworkStream stream = peer.GetStream();
+            byte[] firstQuery = await ReadFrameAsync(stream);
+            await Task.Delay(50);
+            caller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+            Task<DnsResponse> second = resolver.QueryAsync("second.example", DnsRecordType.A);
+            Task<byte[]> secondQuery = ReadFrameAsync(stream);
+            Assert.NotSame(secondQuery, await Task.WhenAny(secondQuery, Task.Delay(500)));
+            Assert.False(listener.Pending());
+            await WriteFrameAsync(stream, Answer(firstQuery));
+            await WriteFrameAsync(stream, Answer(await secondQuery));
+            Assert.Equal(DnsResponseCode.NoError, (await second).Status);
+        } finally { listener.Stop(); }
     }
 
     /// <summary>When every host failed, the one that failed first is tried again first.</summary>
@@ -231,11 +319,15 @@ public class LookupReliabilityTests {
     [InlineData("-a.example")]
     [InlineData("xn--a.example")]
     [InlineData("a-.example")]
+    [InlineData("a\u0001b.example")]
     public void AsciiLabelsAreSentAsWritten(string name) {
         byte[] wire = new DnsMessage(name, DnsRecordType.A, false).SerializeDnsWireFormat();
         string label = name.Split('.')[0];
         Assert.Equal(label, Encoding.ASCII.GetString(wire, 13, wire[12]));
     }
+
+    private static string Key(Configuration configuration) =>
+        DnsCacheKeyBuilder.Build(configuration, "example.com", DnsRecordType.A, false, false, false, false, false, TimeSpan.FromHours(1), false);
 
     private static async Task<DnsResponse[]> Run(ResolveDnsRequest request, bool streamed) {
         if (!streamed) return await ClientX.QueryDns(request);
@@ -257,6 +349,14 @@ public class LookupReliabilityTests {
         header[8] = header[9] = header[10] = header[11] = 0;
         return header.Concat(new byte[] { 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1 }).ToArray();
     }
+
+    private static async Task<byte[]> ReadFrameAsync(NetworkStream stream) {
+        byte[] length = await ReadAsync(stream, 2);
+        return await ReadAsync(stream, length[0] << 8 | length[1]);
+    }
+
+    private static Task WriteFrameAsync(NetworkStream stream, byte[] message) =>
+        stream.WriteAsync(new[] { (byte)(message.Length >> 8), (byte)message.Length }.Concat(message).ToArray(), 0, message.Length + 2);
 
     private static async Task<byte[]> ReadAsync(NetworkStream stream, int count) {
         var bytes = new byte[count];

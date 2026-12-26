@@ -30,6 +30,7 @@ public partial class Configuration {
             hostnames.AddRange(refreshed.DnsServers);
             hostnameIndex = 0;
             policyHostnameIndex = 0;
+            failureOrder.Clear();
             lock (unavailable) unavailable.Clear();
             SelectHostNameStrategyCore();
         }

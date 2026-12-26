@@ -15,6 +15,7 @@ namespace DnsClientX {
     /// </summary>
     internal sealed class DnsStreamConnectionPool : IDisposable, IAsyncDisposable {
         private readonly ConcurrentDictionary<PoolKey, DnsStreamConnection> _connections = new();
+        private readonly ConcurrentDictionary<Task, byte> _abandoned = new();
         private readonly Func<TcpClient, IPAddress, int, int, CancellationToken, Task>? _connectOverride;
         private readonly Func<Stream, byte[], CancellationToken, Task>? _writeOverride;
         private int _disposed;
@@ -59,7 +60,7 @@ namespace DnsClientX {
                 for (int attempt = 0; attempt < 2; attempt++) {
                     ThrowIfDisposed();
                     DnsStreamConnection connection = _connections.GetOrAdd(key,
-                        item => new DnsStreamConnection(item, _connectOverride, _writeOverride));
+                        item => new DnsStreamConnection(item, _connectOverride, _writeOverride, TrackAbandonedQuery));
                     if (Volatile.Read(ref _disposed) != 0) {
                         if (TryRemoveConnection(key, connection)) connection.Dispose();
                         ThrowIfDisposed();
@@ -91,6 +92,15 @@ namespace DnsClientX {
                 throw new TimeoutException(
                     $"The DNS stream query timed out after {timeoutMilliseconds} milliseconds.", exception);
             }
+        }
+
+        /// <summary>Completes when every query abandoned so far was answered late or its connection was retired.</summary>
+        internal Task WhenAbandonedQueriesEnd() => Task.WhenAll(_abandoned.Keys);
+
+        private void TrackAbandonedQuery(Task ending) {
+            _abandoned[ending] = 0;
+            _ = ending.ContinueWith(task => _abandoned.TryRemove(task, out _), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         private void ThrowIfDisposed() {
@@ -179,6 +189,7 @@ namespace DnsClientX {
 
         private sealed class DnsStreamConnection : IDisposable {
             private const int CanceledQueryDrainMilliseconds = 250;
+            private readonly Action<Task> _onAbandoned;
             private readonly PoolKey _key;
             private readonly ConcurrentDictionary<ushort, PendingQuery> _pending = new();
             private readonly object _reservationGate = new();
@@ -198,7 +209,8 @@ namespace DnsClientX {
 
             internal DnsStreamConnection(PoolKey key,
                 Func<TcpClient, IPAddress, int, int, CancellationToken, Task>? connectOverride,
-                Func<Stream, byte[], CancellationToken, Task>? writeOverride) {
+                Func<Stream, byte[], CancellationToken, Task>? writeOverride, Action<Task> onAbandoned) {
+                _onAbandoned = onAbandoned;
                 _key = key;
                 _capacity = new SemaphoreSlim(key.MaxInFlight, key.MaxInFlight);
                 _connectOverride = connectOverride;
@@ -252,7 +264,7 @@ namespace DnsClientX {
                     // quarantine or a waiter for this ID retires the stream immediately.
                     pending.Completion.TrySetCanceled();
                     pending.ReleaseCapacity();
-                    _ = RetireUndrainedQueryAsync(transactionId, pending, timeoutMilliseconds);
+                    _onAbandoned(RetireUndrainedQueryAsync(transactionId, pending, timeoutMilliseconds));
                     // Waiting after the query's own timeout would double it.
                     if (waitForCanceledQueryDrain && cancellationToken.IsCancellationRequested) {
                         // The reservation outlives this wait, so a caller that cancels is not held for a silent server.

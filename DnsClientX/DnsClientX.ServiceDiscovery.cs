@@ -212,12 +212,13 @@ namespace DnsClientX {
         private static Dictionary<string, string>? ParseTxtMetadata(IEnumerable<DnsAnswer> answers) {
             var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (DnsAnswer answer in answers) {
+                // Only the first value of a key repeated within one record counts (RFC 6763 section 6.4).
+                var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string part in answer.DataStringsEscaped) {
                     int equals = part.IndexOf('=');
                     string key = equals < 0 ? part : part.Substring(0, equals);
-                    // Only the first value of a repeated key counts (RFC 6763 section 6.4).
-                    if (key.Length > 0 && !metadata.ContainsKey(key)) {
-                        metadata.Add(key, equals < 0 ? string.Empty : part.Substring(equals + 1));
+                    if (key.Length > 0 && keys.Add(key)) {
+                        metadata[key] = equals < 0 ? string.Empty : part.Substring(equals + 1);
                     }
                 }
             }

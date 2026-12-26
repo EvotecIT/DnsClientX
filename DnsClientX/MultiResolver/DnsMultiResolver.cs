@@ -315,6 +315,7 @@ namespace DnsClientX {
                 // Waiting behind a busy endpoint must not occupy a global execution slot.
                 SemaphoreSlim? limiter = GetLimiter(ep);
                 if (limiter != null) await limiter.WaitAsync(cts.Token).ConfigureAwait(false);
+                bool answered = false;
                 try {
                     await _globalLimiter.WaitAsync(cts.Token).ConfigureAwait(false);
                     try {
@@ -324,11 +325,12 @@ namespace DnsClientX {
                         } else {
                             response = await PerformQuery(ep, name, type, cts.Token).ConfigureAwait(false);
                         }
+                        answered = response.ErrorCode != DnsQueryErrorCode.Timeout;
                     } finally {
                         _globalLimiter.Release();
                     }
                 } finally {
-                    if (limiter != null) limiter.Release();
+                    if (limiter != null) ReleaseEndpoint(limiter, ep, answered);
                 }
             } catch (OperationCanceledException oce) when (!ct.IsCancellationRequested) {
                 response = MakeError(ep, name, type, DnsQueryErrorCode.Timeout,
@@ -351,6 +353,19 @@ namespace DnsClientX {
 
             StampResponse(ep, response, sw.Elapsed);
             return (response, ep, sw.Elapsed);
+        }
+
+        // A canceled caller returns at once, but its unanswered stream query still counts against the endpoint's limit.
+        private void ReleaseEndpoint(SemaphoreSlim limiter, DnsResolverEndpoint ep, bool answered) {
+            Task pending = !answered && _options.EnableResponseCache
+                && _clients.TryGetValue(EndpointKey(ep), out Lazy<ClientX>? client) && client.IsValueCreated
+                ? client.Value.WhenAbandonedQueriesEnd() : Task.CompletedTask;
+            if (pending.IsCompleted) {
+                limiter.Release();
+            } else {
+                _ = pending.ContinueWith(_ => limiter.Release(), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
         }
 
         private SemaphoreSlim? GetLimiter(DnsResolverEndpoint ep) {

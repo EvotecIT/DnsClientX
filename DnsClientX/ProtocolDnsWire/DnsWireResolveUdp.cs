@@ -200,9 +200,14 @@ namespace DnsClientX {
 
         /// <summary>Whether a datagram answers the query: same ID and, where the server repeats it, same question.</summary>
         internal static bool IsReplyTo(DnsMessage query, byte[] datagram) {
-            if (datagram.Length < 12 || (datagram[2] & 0x80) == 0
+            // A response (QR) to a standard query (opcode 0).
+            if (datagram.Length < 12 || (datagram[2] & 0xF8) != 0x80
                 || ((datagram[0] << 8) | datagram[1]) != query.TransactionId) return false;
-            if (!DnsWireMessageParser.TryParseQuestion(datagram, 0, out DnsWireQuestionInfo question)) return true;
+            if (datagram[4] != 0 || datagram[5] != 1
+                || !DnsWireMessageParser.TryParseQuestion(datagram, 0, out DnsWireQuestionInfo question)) {
+                // The full parser explains what is wrong. A cut-off reply skips that parser, so it has to match here.
+                return !IsTruncated(datagram);
+            }
             try {
                 return question.Type == (ushort)query.Type && question.Class == query.QueryClass
                     && DnsWireNameCodec.Canonical(question.Name) == DnsWireNameCodec.Canonical(query.Name);

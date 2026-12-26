@@ -95,6 +95,7 @@ namespace DnsClientX {
         private readonly bool _cacheEnabled;
         private readonly DnsUdpClientPool _udpClientPool = new();
         private readonly DnsStreamConnectionPool _streamConnectionPool = new();
+        internal Task WhenAbandonedQueriesEnd() => _streamConnectionPool.WhenAbandonedQueriesEnd();
 #if NET8_0_OR_GREATER
         private readonly DnsQuicConnectionPool _quicConnectionPool = new();
 #endif

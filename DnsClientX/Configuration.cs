@@ -33,6 +33,7 @@ namespace DnsClientX {
         private string? baseUriFormat;
         private int hostnameIndex;
         private uint policyHostnameIndex;
+        private readonly Dictionary<string, long> failureOrder = new(StringComparer.Ordinal);
         private string? rfc5011TrustAnchorStorePath;
 
         internal IReadOnlyList<string> Hostnames => hostnames;
@@ -434,9 +435,11 @@ namespace DnsClientX {
         /// </summary>
         internal void AdvancePastHostname(string? failedHost) {
             lock (selectionLock) {
-                if (failedHost != null && hostnames.Count > 1 && hostnames.Contains(failedHost)
-                    && !string.Equals(hostnames[hostnameIndex], failedHost, StringComparison.Ordinal)) {
-                    return;
+                if (failedHost != null) {
+                    // A policy rule has its own servers, so its next one follows from which of them failed last.
+                    failureOrder[failedHost] = failureOrder.Count == 0 ? 1 : failureOrder.Values.Max() + 1;
+                    int index = hostnames.IndexOf(failedHost);
+                    if (index < 0 || index != hostnameIndex) return;
                 }
                 AdvanceToNextHostname();
             }
@@ -586,8 +589,12 @@ namespace DnsClientX {
                     break;
             }
 
-            for (int offset = 0; offset < nameServers.Count; offset++) {
-                string candidate = nameServers[(selectedIndex + offset) % nameServers.Count];
+            IEnumerable<string> candidates = Enumerable.Range(0, nameServers.Count)
+                .Select(offset => nameServers[(selectedIndex + offset) % nameServers.Count]);
+            if (SelectionStrategy == DnsSelectionStrategy.Failover) {
+                candidates = candidates.OrderBy(host => failureOrder.TryGetValue(host, out long order) ? order : 0);
+            }
+            foreach (string candidate in candidates) {
                 if (!IsUnavailable(candidate)) return candidate;
             }
             return LeastRecentlyFailed(nameServers);

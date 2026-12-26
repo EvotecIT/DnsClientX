@@ -259,14 +259,20 @@ namespace DnsClientX {
                 cancellationToken.ThrowIfCancellationRequested();
                 DnsResponse failure = ex is DnsClientException { Response: { } response }
                     ? response.Clone() : new DnsResponse { Status = DnsResponseCode.ServerFailure };
-                failure.Questions = new[] { new DnsQuestion { Name = name, OriginalName = name, Type = type } };
+                // The failed attempt knows its server. The shared configuration may have moved to another one since.
+                bool hasServer = failure.ServerAddress != null;
+                DnsQuestion question = hasServer && failure.Questions?.Length > 0 ? failure.Questions[0] : new DnsQuestion();
+                question.Name = name;
+                question.OriginalName = name;
+                question.Type = type;
+                failure.Questions = new[] { question };
                 failure.ErrorCode = DnsQueryDiagnostics.ClassifyFailure(ex);
                 failure.Exception = ex;
                 if (string.IsNullOrEmpty(failure.Error)) {
                     failure.Error = ex.Message;
                 }
                 failure.RetryCount = request.RetryCount - 1;
-                failure.AddServerDetails(client.EndpointConfiguration);
+                if (!hasServer) failure.AddServerDetails(client.EndpointConfiguration);
                 return new[] { failure };
             }
         }

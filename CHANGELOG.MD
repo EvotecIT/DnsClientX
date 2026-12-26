@@ -18,7 +18,7 @@
 ### Zone files, updates and typed records
 
 - Zone file owners that look like a TTL, class or record type, such as `10`, `ns` and `mx`, are read as owners.
-- Dynamic updates send quoted TXT and CAA values without the quotes and escapes, and keep separate TXT strings separate.
+- Dynamic updates send quoted TXT and CAA values without the quotes and escapes, and keep separate TXT strings separate. To delete a record that an earlier version stored with its quotes, escape them: `"\"text\""`.
 - DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
 - The first value of a repeated DNS-SD TXT key is used.
 
