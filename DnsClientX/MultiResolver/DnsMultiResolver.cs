@@ -315,23 +315,20 @@ namespace DnsClientX {
                 // Waiting behind a busy endpoint must not occupy a global execution slot.
                 SemaphoreSlim? limiter = GetLimiter(ep);
                 if (limiter != null) await limiter.WaitAsync(cts.Token).ConfigureAwait(false);
-                bool mayBePending = false;
                 try {
                     await _globalLimiter.WaitAsync(cts.Token).ConfigureAwait(false);
                     try {
-                        mayBePending = true;
                         var resolver = ResolveOverride;
                         if (resolver != null) {
                             response = await resolver(ep, name, type, cts.Token).ConfigureAwait(false);
                         } else {
                             response = await PerformQuery(ep, name, type, cts.Token).ConfigureAwait(false);
                         }
-                        mayBePending = response.ErrorCode == DnsQueryErrorCode.Timeout;
                     } finally {
                         _globalLimiter.Release();
                     }
                 } finally {
-                    if (limiter != null) ReleaseEndpoint(limiter, ep, mayBePending);
+                    if (limiter != null) ReleaseEndpoint(limiter, ep);
                 }
             } catch (OperationCanceledException oce) when (!ct.IsCancellationRequested) {
                 response = MakeError(ep, name, type, DnsQueryErrorCode.Timeout,
@@ -356,12 +353,11 @@ namespace DnsClientX {
             return (response, ep, sw.Elapsed);
         }
 
-        // A canceled caller returns at once, but its unanswered stream query still counts against the endpoint's limit.
-        private void ReleaseEndpoint(SemaphoreSlim limiter, DnsResolverEndpoint ep, bool mayBePending) {
-            Task pending = mayBePending && _options.EnableResponseCache
-                && _clients.TryGetValue(EndpointKey(ep), out Lazy<ClientX>? client) && client.IsValueCreated
-                ? client.Value.WhenAbandonedQueriesEnd() : Task.CompletedTask;
-            if (pending.IsCompleted) {
+        // A canceled caller returns at once, but each unanswered stream query keeps one slot of the endpoint's limit.
+        private void ReleaseEndpoint(SemaphoreSlim limiter, DnsResolverEndpoint ep) {
+            Task? pending = _clients.TryGetValue(EndpointKey(ep), out Lazy<ClientX>? client) && client.IsValueCreated
+                ? client.Value.TakeAbandonedQuery() : null;
+            if (pending == null) {
                 limiter.Release();
             } else {
                 _ = pending.ContinueWith(_ => limiter.Release(), CancellationToken.None,

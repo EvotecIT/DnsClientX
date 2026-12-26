@@ -187,7 +187,7 @@ public class LookupReliabilityTests {
         try {
             using var resolver = new DnsMultiResolver(new[] {
                 new DnsResolverEndpoint { Host = "127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port, Transport = Transport.Tcp }
-            }, new MultiResolverOptions { EnableResponseCache = true, PerEndpointMaxInFlight = 1, DefaultTimeout = TimeSpan.FromSeconds(10) });
+            }, new MultiResolverOptions { EnableResponseCache = true, PerEndpointMaxInFlight = 2, DefaultTimeout = TimeSpan.FromSeconds(10) });
             using var caller = new CancellationTokenSource();
             Task<DnsResponse> first = resolver.QueryAsync("first.example", DnsRecordType.A, caller.Token);
             using TcpClient peer = await listener.AcceptTcpClientAsync();
@@ -197,6 +197,12 @@ public class LookupReliabilityTests {
             caller.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
 
+            // The abandoned query keeps one of the two slots. A lookup that sends nothing gives the other one back.
+            await resolver.QueryAsync("rejected.example", DnsRecordType.NXNAME);
+            Task<DnsResponse> other = resolver.QueryAsync("other.example", DnsRecordType.A);
+            Task<byte[]> readOther = ReadFrameAsync(stream);
+            Assert.Same(readOther, await Task.WhenAny(readOther, Task.Delay(TimeSpan.FromSeconds(5))));
+            byte[] otherQuery = await readOther;
             Task<DnsResponse> second = resolver.QueryAsync("second.example", DnsRecordType.A);
             Task<byte[]> secondQuery = ReadFrameAsync(stream);
             Assert.NotSame(secondQuery, await Task.WhenAny(secondQuery, Task.Delay(500)));
@@ -204,6 +210,8 @@ public class LookupReliabilityTests {
             await WriteFrameAsync(stream, Answer(firstQuery));
             await WriteFrameAsync(stream, Answer(await secondQuery));
             Assert.Equal(DnsResponseCode.NoError, (await second).Status);
+            await WriteFrameAsync(stream, Answer(otherQuery));
+            Assert.Equal(DnsResponseCode.NoError, (await other).Status);
         } finally { listener.Stop(); }
     }
 

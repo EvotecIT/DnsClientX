@@ -94,8 +94,16 @@ namespace DnsClientX {
             }
         }
 
-        /// <summary>Completes when every query abandoned so far was answered late or its connection was retired.</summary>
-        internal Task WhenAbandonedQueriesEnd() => Task.WhenAll(_abandoned.Keys);
+        /// <summary>
+        /// Hands out one query that its caller abandoned, as a task that completes when it is answered late or its
+        /// connection is retired. Each query is handed out once.
+        /// </summary>
+        internal Task? TakeAbandonedQuery() {
+            foreach (KeyValuePair<Task, byte> item in _abandoned) {
+                if (_abandoned.TryRemove(item.Key, out _)) return item.Key;
+            }
+            return null;
+        }
 
         private void TrackAbandonedQuery(Task ending) {
             _abandoned[ending] = 0;
