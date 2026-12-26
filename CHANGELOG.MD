@@ -1,3 +1,34 @@
+## 2.3.4 - Unreleased
+
+### DNSSEC validation
+
+- Correctly signed answers are no longer reported as `Bogus` when records of different lengths share a name, such as the MX records of `cloudflare.com` (#609).
+- Missing names in `com`, `net` and `org` are `Insecure` instead of `Indeterminate`, because those zones use NSEC3 Opt-Out. Names that exist only because of names below them, and types that a wildcard lacks, are now proven (#610).
+- A zone that uses only unknown algorithms or digests is `Insecure`. A SHA-1 digest is ignored beside a stronger one that can be checked (#610).
+- `DnsSecValidationMessage` keeps the reason for an `Insecure` result (#610).
+
+### Security
+
+- Genuine NSEC records can no longer be replayed to deny a name that exists (#609).
+- Validation stops after 16 failed signature or digest checks, or 512 in total, for one response (CVE-2023-50387, #609).
+- NSEC3 records with more than 50 extra hash iterations are `Insecure` and are not hashed. The limit was 500 (CVE-2023-50868, #610).
+
+### Changed behavior
+
+- `Resolve-Dns -ValidateDnsSec` writes a warning when the result is `Bogus` or `Indeterminate`. The records are still returned, but scripts that treat warnings as errors will stop (#609).
+
+## 2.3.3 - 2026-12-10
+
+- Add names for Extended DNS Error codes, the reason for a failed resolver expectation, and `DnsResolverEndpoint.TryGetKnownProvider` to recognize public resolvers (#603).
+- Return System.Text.Json and Microsoft.Bcl.AsyncInterfaces to the 10.x line on .NET Framework and .NET Standard, so projects that cap them below 11 restore again (#603).
+- Use the patched .NET 10 runtime for the CLI (#604, #605).
+
+## 2.3.2 - 2026-12-08
+
+- Let resolver profiles check the response code, answers, AD bit and Extended DNS Errors, and report reply size, truncation, timeouts and p50/p95 latency (#601).
+- Reject invalid or incomplete DNS JSON responses (#601).
+- Update the native runtimes to their November security patches (#595).
+
 ## 2.3.1 - 2026-11-06
 
 - Preserve signatures on manifest-loaded format and type XML in the PowerShell Gallery package through the shared publisher fix in PSPublishModule #1233.
