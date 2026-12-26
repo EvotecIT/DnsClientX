@@ -198,6 +198,7 @@ namespace DnsClientX {
             bool compactDenial = false;
             DnsSecValidationResult result = await ValidateDenialBySignerAsync(response, proofRecords, name, cancellationToken,
                 candidate => {
+                    optOut = false;
                     if (DnsSecProof.ProvesCompactNameError(candidate, name, out bool hasNxName)) {
                         compactDenial = true;
                         return true;
