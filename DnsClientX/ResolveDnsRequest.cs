@@ -116,7 +116,7 @@ namespace DnsClientX {
         public bool AllServers { get; set; }
 
         /// <summary>
-        /// Gets or sets whether configured servers should be queried until one succeeds.
+        /// Gets or sets whether names that one configured server could not resolve are asked from the next one.
         /// </summary>
         public bool Fallback { get; set; }
 

@@ -399,6 +399,13 @@ namespace DnsClientX {
             }
         }
 
+        // With every host in cooldown, the one that failed first is the most likely to have recovered.
+        private string LeastRecentlyFailed(IReadOnlyList<string> hosts) {
+            lock (unavailable) {
+                return hosts.OrderBy(host => unavailable.TryGetValue(host, out var until) ? until : DateTime.MinValue).First();
+            }
+        }
+
         /// <summary>
         /// Marks the specified host as unavailable for the configured cooldown period.
         /// </summary>
@@ -419,6 +426,20 @@ namespace DnsClientX {
                 hostname = Hostname;
             }
             MarkHostnameUnavailable(hostname);
+        }
+
+        /// <summary>
+        /// Moves past a host that failed. Parallel queries that failed on the same host move once,
+        /// so they cannot step over the healthy host behind it.
+        /// </summary>
+        internal void AdvancePastHostname(string? failedHost) {
+            lock (selectionLock) {
+                if (failedHost != null && hostnames.Count > 1 && hostnames.Contains(failedHost)
+                    && !string.Equals(hostnames[hostnameIndex], failedHost, StringComparison.Ordinal)) {
+                    return;
+                }
+                AdvanceToNextHostname();
+            }
         }
 
         internal void AdvanceToNextHostname() {
@@ -569,7 +590,7 @@ namespace DnsClientX {
                 string candidate = nameServers[(selectedIndex + offset) % nameServers.Count];
                 if (!IsUnavailable(candidate)) return candidate;
             }
-            return nameServers[selectedIndex];
+            return LeastRecentlyFailed(nameServers);
         }
 
         private void SelectHostNameStrategyCore() {
@@ -617,7 +638,8 @@ namespace DnsClientX {
                     }
 
                     if (hostnameIndex == startIndex) {
-                        Hostname = candidate;
+                        Hostname = LeastRecentlyFailed(hostnames);
+                        hostnameIndex = hostnames.IndexOf(Hostname);
                         break;
                     }
                 }

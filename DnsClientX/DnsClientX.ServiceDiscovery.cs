@@ -214,10 +214,10 @@ namespace DnsClientX {
             foreach (DnsAnswer answer in answers) {
                 foreach (string part in answer.DataStringsEscaped) {
                     int equals = part.IndexOf('=');
-                    if (equals > 0) {
-                        metadata[part.Substring(0, equals)] = part.Substring(equals + 1);
-                    } else if (part.Length > 0) {
-                        metadata[part] = string.Empty;
+                    string key = equals < 0 ? part : part.Substring(0, equals);
+                    // Only the first value of a repeated key counts (RFC 6763 section 6.4).
+                    if (key.Length > 0 && !metadata.ContainsKey(key)) {
+                        metadata.Add(key, equals < 0 ? string.Empty : part.Substring(equals + 1));
                     }
                 }
             }

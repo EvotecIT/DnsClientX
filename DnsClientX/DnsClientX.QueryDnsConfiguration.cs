@@ -10,11 +10,9 @@ public partial class ClientX {
         EdnsOptions? ednsOptions, CancellationToken cancellationToken) {
         // Freeze caller-owned transport/security values before retry or network awaits.
         request = request.Snapshot();
-        return await ExecuteWithRetryAsync(request, async () => {
-            // A fresh client owns its connections/cache only. The optional transport remains caller-owned.
-            using var client = CreateClientForConfiguration(request, ednsOptions);
-            return await QueryWithRequestAsync(client, request, names, cancellationToken).ConfigureAwait(false);
-        }, cancellationToken).ConfigureAwait(false);
+        // The client owns its connections/cache only. The optional transport remains caller-owned.
+        using var client = CreateClientForConfiguration(request, ednsOptions);
+        return await QueryWithRequestAsync(client, request, names, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Creates the shared buffered/streaming request client without translating away supplied security state.</summary>

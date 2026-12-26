@@ -331,7 +331,8 @@ namespace DnsClientX {
                     if (limiter != null) limiter.Release();
                 }
             } catch (OperationCanceledException oce) when (!ct.IsCancellationRequested) {
-                response = MakeError(ep, name, type, DnsQueryErrorCode.Timeout, oce.Message, oce);
+                response = MakeError(ep, name, type, DnsQueryErrorCode.Timeout,
+                    $"The query timed out after {(int)timeout.TotalMilliseconds} milliseconds.", oce);
             } catch (OperationCanceledException) {
                 throw;
             } catch (Exception ex) {

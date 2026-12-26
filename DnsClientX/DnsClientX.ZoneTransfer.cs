@@ -156,7 +156,7 @@ namespace DnsClientX {
                 }
 
                 if (EndpointConfiguration.SelectionStrategy == DnsSelectionStrategy.Failover) {
-                    EndpointConfiguration.AdvanceToNextHostname();
+                    EndpointConfiguration.AdvancePastHostname(queryConfiguration.Hostname);
                     queryConfiguration = EndpointConfiguration.CreateQuerySnapshot();
                 }
 

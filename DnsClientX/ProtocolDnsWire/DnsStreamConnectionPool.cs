@@ -178,6 +178,7 @@ namespace DnsClientX {
         }
 
         private sealed class DnsStreamConnection : IDisposable {
+            private const int CanceledQueryDrainMilliseconds = 250;
             private readonly PoolKey _key;
             private readonly ConcurrentDictionary<ushort, PendingQuery> _pending = new();
             private readonly object _reservationGate = new();
@@ -252,8 +253,10 @@ namespace DnsClientX {
                     pending.Completion.TrySetCanceled();
                     pending.ReleaseCapacity();
                     _ = RetireUndrainedQueryAsync(transactionId, pending, timeoutMilliseconds);
-                    if (waitForCanceledQueryDrain) {
-                        await pending.ReservationReleased.Task.ConfigureAwait(false);
+                    // Waiting after the query's own timeout would double it.
+                    if (waitForCanceledQueryDrain && cancellationToken.IsCancellationRequested) {
+                        // The reservation outlives this wait, so a caller that cancels is not held for a silent server.
+                        await Task.WhenAny(pending.ReservationReleased.Task, Task.Delay(CanceledQueryDrainMilliseconds)).ConfigureAwait(false);
                     }
                     cancellationToken.ThrowIfCancellationRequested();
                     deadlineToken.ThrowIfCancellationRequested();

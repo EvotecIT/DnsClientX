@@ -83,13 +83,14 @@ namespace DnsClientX {
                         udpClient = new UdpClient(address!.AddressFamily);
                         SocketBinding.Bind(udpClient.Client, endpointConfiguration.LocalEndPoint, address.AddressFamily);
                     }
-                    var responseBuffer = await SendQueryOverUdp(udpClient, queryBytes, address!, port, endpointConfiguration.TimeOut, cancellationToken, connect: clientPool == null).ConfigureAwait(false);
+                    var responseBuffer = await SendQueryOverUdp(udpClient, queryBytes, address!, port, endpointConfiguration.TimeOut, cancellationToken, connect: clientPool == null, isReply: datagram => IsReplyTo(query, datagram)).ConfigureAwait(false);
 
-                    var response = await DnsWire.DeserializeDnsWireResponse(null, debug, responseBuffer, query).ConfigureAwait(false);
                     reusable = true;
-                    bool usedTcpFallback = false;
-                    if (response.IsTruncated && endpointConfiguration.UseTcpFallback) {
-                        usedTcpFallback = true;
+                    bool usedTcpFallback = endpointConfiguration.UseTcpFallback && IsTruncated(responseBuffer);
+                    DnsResponse response;
+                    if (!usedTcpFallback) {
+                        response = await DnsWire.DeserializeDnsWireResponse(null, debug, responseBuffer, query).ConfigureAwait(false);
+                    } else {
                         response = await DnsWireResolveTcp.ResolveWireFormatTcp(address.ToString(), port, name, type, requestDnsSec,
                             validateDnsSec, debug, endpointConfiguration, cancellationToken, streamConnectionPool).ConfigureAwait(false);
                         response.TruncatedUdpResponseBytes = responseBuffer.Length;
@@ -147,46 +148,71 @@ namespace DnsClientX {
         /// <param name="timeoutMilliseconds">Timeout in milliseconds.</param>
         /// <param name="cancellationToken">Token used to cancel the operation.</param>
         /// <param name="connect">Whether this method must connect an unconnected UDP client.</param>
+        /// <param name="isReply">Recognizes the reply to this query. Other datagrams are ignored.</param>
         /// <returns>Raw DNS response bytes.</returns>
-        internal static async Task<byte[]> SendQueryOverUdp(UdpClient udpClient, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, bool connect = true) {
+        internal static async Task<byte[]> SendQueryOverUdp(UdpClient udpClient, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, bool connect = true, Func<byte[], bool>? isReply = null) {
             // The caller owns udpClient disposal; keep lifetime management in one place.
             if (connect) {
                 var serverEndpoint = new IPEndPoint(ipAddress, port);
                 udpClient.Connect(serverEndpoint);
             }
 
-            // Send the query
-#if NET5_0_OR_GREATER
-            await udpClient.SendAsync(query, cancellationToken).ConfigureAwait(false);
-#else
-            await udpClient.SendAsync(query, query.Length).ConfigureAwait(false);
-#endif
-
-            // Set up the cancellation token for the timeout
-            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)) {
-                cts.CancelAfter(timeoutMilliseconds);
-                try {
-                    // Receive the response with a timeout
-#if NET5_0_OR_GREATER
-                    UdpReceiveResult response = await udpClient.ReceiveAsync(cts.Token).ConfigureAwait(false);
-                    return response.Buffer;
-#else
-                    var responseTask = udpClient.ReceiveAsync();
-                    var completedTask = await Task.WhenAny(responseTask, Task.Delay(Timeout.Infinite, cts.Token)).ConfigureAwait(false);
-
-                    if (completedTask == responseTask) {
-                        return responseTask.Result.Buffer;
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(timeoutMilliseconds);
+            Task<UdpReceiveResult>? receive = null;
+            try {
+                await SendAsync().ConfigureAwait(false);
+                Task expired = Task.Delay(Timeout.Infinite, cts.Token);
+                // UDP loses packets. The same query is sent once more halfway, while a late first reply still counts.
+                Task? resend = timeoutMilliseconds >= MinimumTimeoutForResend ? Task.Delay(timeoutMilliseconds / 2, cts.Token) : null;
+                receive = ReceiveAsync();
+                while (!cts.IsCancellationRequested) {
+                    Task completed = await Task.WhenAny(receive, resend ?? expired, expired).ConfigureAwait(false);
+                    if (completed == receive) {
+                        byte[] datagram = (await receive.ConfigureAwait(false)).Buffer;
+                        // A duplicate, late or forged datagram must not replace the reply that is still on its way.
+                        if (isReply == null || isReply(datagram)) return datagram;
+                        receive = ReceiveAsync();
+                    } else if (completed == resend && !cts.IsCancellationRequested) {
+                        resend = null;
+                        await SendAsync().ConfigureAwait(false);
                     }
-
-                    ObserveFault(responseTask);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    throw new TimeoutException("The UDP query timed out.");
-#endif
-                } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
-                    throw new TimeoutException("The UDP query timed out.");
                 }
+            } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
+                // Reported as a timeout below.
+            } finally {
+                cts.Cancel();
+                if (receive != null) ObserveFault(receive);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new TimeoutException("The UDP query timed out.");
+
+#if NET5_0_OR_GREATER
+            Task SendAsync() => udpClient.SendAsync(query, cts.Token).AsTask();
+            Task<UdpReceiveResult> ReceiveAsync() => udpClient.ReceiveAsync(cts.Token).AsTask();
+#else
+            Task SendAsync() => udpClient.SendAsync(query, query.Length);
+            Task<UdpReceiveResult> ReceiveAsync() => udpClient.ReceiveAsync();
+#endif
+        }
+
+        private const int MinimumTimeoutForResend = 1000;
+
+        /// <summary>Whether a datagram answers the query: same ID and, where the server repeats it, same question.</summary>
+        internal static bool IsReplyTo(DnsMessage query, byte[] datagram) {
+            if (datagram.Length < 12 || (datagram[2] & 0x80) == 0
+                || ((datagram[0] << 8) | datagram[1]) != query.TransactionId) return false;
+            if (!DnsWireMessageParser.TryParseQuestion(datagram, 0, out DnsWireQuestionInfo question)) return true;
+            try {
+                return question.Type == (ushort)query.Type && question.Class == query.QueryClass
+                    && DnsWireNameCodec.Canonical(question.Name) == DnsWireNameCodec.Canonical(query.Name);
+            } catch (ArgumentException) {
+                return false;
             }
         }
+
+        /// <summary>Whether the reply was cut off (TC). Its records may be incomplete, so this reads only the header.</summary>
+        internal static bool IsTruncated(byte[] datagram) => datagram.Length > 2 && (datagram[2] & 0x02) != 0;
 
         private static void ObserveFault(Task task) {
             if (task == null) {

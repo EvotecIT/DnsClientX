@@ -57,12 +57,24 @@ namespace DnsClientX {
 
                 if (retryOnTransient) {
                     try {
+                        // The host this call used. Other calls may move the shared selection meanwhile.
+                        string? usedHost = null;
                         Action<string>? onRetry = EnableAudit || EndpointConfiguration.SelectionStrategy == DnsSelectionStrategy.Failover
-                            ? reason => HandleRetry(reason)
+                            ? reason => HandleRetry(reason, usedHost)
                             : null;
 
                         response = await RetryAsync(
-                            () => ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy),
+                            async () => {
+                                usedHost = null;
+                                try {
+                                    DnsResponse attempt = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
+                                    usedHost = attempt.ServerAddress;
+                                    return attempt;
+                                } catch (DnsClientException ex) {
+                                    usedHost = ex.Response?.ServerAddress;
+                                    throw;
+                                }
+                            },
                             maxRetries,
                             retryDelayMs,
                             null,
@@ -117,9 +129,10 @@ namespace DnsClientX {
                 }
             }
 
+            Configuration? queryConfiguration = null;
             try {
                 // lets we execute valid dns host name strategy
-                Configuration queryConfiguration = queryConfigurationOverride ?? EndpointConfiguration.CreateQuerySnapshot(name);
+                queryConfiguration = queryConfigurationOverride ?? EndpointConfiguration.CreateQuerySnapshot(name);
                 if (queryConfiguration.WireTransport != null && queryConfiguration.BuiltInEndpoint == DnsEndpoint.RootServer) {
                     throw new NotSupportedException("Root iteration cannot use an optional privacy transport. Configure a recursive resolver for this provider.");
                 }
@@ -275,6 +288,9 @@ namespace DnsClientX {
                         }
                         transportClock.Stop();
                         response.TransportElapsed = transportClock.Elapsed;
+                        if (response.ErrorCode is DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network) {
+                            EndpointConfiguration.MarkHostnameUnavailable(queryConfiguration.Hostname);
+                        }
                     }
                 }
                 if (validateDnsSec && !dnsSecMaterialQuery
@@ -321,6 +337,10 @@ namespace DnsClientX {
 
                 return response;
             } catch (Exception ex) {
+                if (!cancellationToken.IsCancellationRequested
+                    && DnsQueryDiagnostics.ClassifyFailure(ex) is DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network) {
+                    EndpointConfiguration.MarkHostnameUnavailable(queryConfiguration?.Hostname);
+                }
                 FinalizeAuditException(auditEntry, ex, stopwatch);
                 throw;
             }
@@ -362,7 +382,8 @@ namespace DnsClientX {
 
         /// <summary>Bounds complete positive or SOA-backed negative answers before projection.</summary>
         internal static TimeSpan GetCacheTtl(DnsResponse response, string name, DnsRecordType type) {
-            if (response.Status != DnsResponseCode.NoError && response.Status != DnsResponseCode.NXDomain) {
+            // A cut-off answer is incomplete, so the next caller asks again.
+            if (response.IsTruncated || response.Status != DnsResponseCode.NoError && response.Status != DnsResponseCode.NXDomain) {
                 return TimeSpan.Zero;
             }
 
@@ -438,15 +459,15 @@ namespace DnsClientX {
             _auditTrail.Enqueue(auditEntry);
         }
 
-        private void HandleRetry(string reason) {
+        private void HandleRetry(string reason, string? failedHost) {
             AuditEntry? auditEntry = GetCurrentAuditEntry();
             if (auditEntry != null) {
                 AppendRetryReason(auditEntry, reason);
             }
 
             if (EndpointConfiguration.SelectionStrategy == DnsSelectionStrategy.Failover) {
-                string? previousHost = EndpointConfiguration.Hostname;
-                EndpointConfiguration.AdvanceToNextHostname();
+                string? previousHost = failedHost ?? EndpointConfiguration.Hostname;
+                EndpointConfiguration.AdvancePastHostname(failedHost);
                 EndpointConfiguration.SelectHostNameStrategy();
                 if (auditEntry != null) {
                     AppendRetryReason(auditEntry, $"failover {previousHost ?? "(unknown)"} -> {EndpointConfiguration.Hostname ?? "(unknown)"}");

@@ -1,3 +1,31 @@
+## Unreleased
+
+### Lookups
+
+- A lost UDP packet no longer fails a lookup. The query is sent once more halfway through a timeout of one second or longer, and a late first reply still counts.
+- Stray, duplicate and late UDP replies are ignored instead of failing the query or the next one on the same socket.
+- A UDP reply that was cut off inside a record falls back to TCP. Truncated answers are no longer cached.
+- A server that times out or cannot be reached is skipped for `UnavailableCooldown` (one minute by default) with every selection strategy, so the second system DNS server is used. Parallel failures no longer step over a healthy server.
+- With the response cache on, TCP and TLS timeouts no longer take twice as long, and a canceled query returns within about a quarter of a second.
+- Names such as `-a.example` and `xn--a.example` can be queried.
+- JSON queries send the checking-disabled flag and the client subnet.
+
+### Requests with several names
+
+- A retry repeats only the names that failed and keeps the other answers.
+- `-Fallback` asks the next server for every name that failed, not only when all of them did.
+
+### Zone files, updates and typed records
+
+- Zone file owners that look like a TTL, class or record type, such as `10`, `ns` and `mx`, are read as owners.
+- Dynamic updates send quoted TXT and CAA values without the quotes and escapes, and keep separate TXT strings separate.
+- DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
+- The first value of a repeated DNS-SD TXT key is used.
+
+### Changed behavior
+
+- `QueryDns` and `QueryDnsStreaming` return a failed response for a name that could not be resolved when the request has several names or types. Before, the exception discarded every answer. A request with one name and type still throws.
+
 ## 2.3.4 - 2026-12-26
 
 ### DNSSEC validation

@@ -25,7 +25,8 @@ namespace DnsClientX {
                 if (inputLabels[i].Length == 0) throw new ArgumentException("DNS names cannot contain empty labels.", nameof(name));
                 string ascii;
                 try {
-                    ascii = idn.GetAscii(inputLabels[i]);
+                    // DNS allows any ASCII label, including ones that IDN rules reject, such as "-a" or "xn--a".
+                    ascii = IsAscii(inputLabels[i]) ? inputLabels[i] : idn.GetAscii(inputLabels[i]);
                 } catch (ArgumentException ex) {
                     throw new ArgumentException($"DNS label '{inputLabels[i]}' is not a valid IDN label.", nameof(name), ex);
                 }
@@ -36,6 +37,13 @@ namespace DnsClientX {
             }
             if (wireLength > 255) throw new ArgumentException("A DNS name cannot exceed 255 wire-format octets.", nameof(name));
             return string.Join(".", output) + ".";
+        }
+
+        private static bool IsAscii(string value) {
+            foreach (char character in value) {
+                if (character > 0x7F) return false;
+            }
+            return true;
         }
 
         internal static byte[][] EncodeLabels(string normalizedName) {
