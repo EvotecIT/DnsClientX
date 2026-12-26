@@ -19,6 +19,10 @@ namespace DnsClientX {
         [JsonPropertyName("cd")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? Cd { get; set; }
+
+        [JsonPropertyName("edns_client_subnet")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? EdnsClientSubnet { get; set; }
     }
 
     /// <summary>

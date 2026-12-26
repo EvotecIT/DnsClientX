@@ -382,9 +382,9 @@ Accept wildcard characters: False
 ```
 
 ### -Fallback
-If specified, the cmdlet sequentially queries each server until a successful response is received.
+If specified, each name that a server could not resolve is asked again from the next server.
 
-This option stops on the first server that returns DnsResponseCode.NoError.
+It stops when every name has a DnsResponseCode.NoError response. Failed responses are returned too.
 
 ```yaml
 Type: SwitchParameter

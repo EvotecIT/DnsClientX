@@ -237,8 +237,8 @@ namespace DnsClientX.PowerShell {
         public SwitchParameter AllServers;
 
         /// <summary>
-        /// <para type="description">If specified, the cmdlet sequentially queries each server until a successful response is received.</para>
-        /// <para type="description">This option stops on the first server that returns <c>DnsResponseCode.NoError</c>.</para>
+        /// <para type="description">If specified, each name that a server could not resolve is asked again from the next server.</para>
+        /// <para type="description">It stops when every name has a <c>DnsResponseCode.NoError</c> response. Failed responses are returned too.</para>
         /// </summary>
         [Parameter(Mandatory = false, ParameterSetName = "Name")]
         [Parameter(Mandatory = false, ParameterSetName = "Pattern")]

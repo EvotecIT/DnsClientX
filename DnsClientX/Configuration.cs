@@ -33,6 +33,7 @@ namespace DnsClientX {
         private string? baseUriFormat;
         private int hostnameIndex;
         private uint policyHostnameIndex;
+        private readonly Dictionary<string, long> failureOrder = new(StringComparer.Ordinal);
         private string? rfc5011TrustAnchorStorePath;
 
         internal IReadOnlyList<string> Hostnames => hostnames;
@@ -399,6 +400,13 @@ namespace DnsClientX {
             }
         }
 
+        // With every host in cooldown, the one that failed first is the most likely to have recovered.
+        private string LeastRecentlyFailed(IReadOnlyList<string> hosts) {
+            lock (unavailable) {
+                return hosts.OrderBy(host => unavailable.TryGetValue(host, out var until) ? until : DateTime.MinValue).First();
+            }
+        }
+
         /// <summary>
         /// Marks the specified host as unavailable for the configured cooldown period.
         /// </summary>
@@ -419,6 +427,22 @@ namespace DnsClientX {
                 hostname = Hostname;
             }
             MarkHostnameUnavailable(hostname);
+        }
+
+        /// <summary>
+        /// Moves past a host that failed. Parallel queries that failed on the same host move once,
+        /// so they cannot step over the healthy host behind it.
+        /// </summary>
+        internal void AdvancePastHostname(string? failedHost) {
+            lock (selectionLock) {
+                if (failedHost != null) {
+                    // A policy rule has its own servers, so its next one follows from which of them failed last.
+                    failureOrder[failedHost] = failureOrder.Count == 0 ? 1 : failureOrder.Values.Max() + 1;
+                    int index = hostnames.IndexOf(failedHost);
+                    if (index < 0 || index != hostnameIndex) return;
+                }
+                AdvanceToNextHostname();
+            }
         }
 
         internal void AdvanceToNextHostname() {
@@ -565,11 +589,15 @@ namespace DnsClientX {
                     break;
             }
 
-            for (int offset = 0; offset < nameServers.Count; offset++) {
-                string candidate = nameServers[(selectedIndex + offset) % nameServers.Count];
+            IEnumerable<string> candidates = Enumerable.Range(0, nameServers.Count)
+                .Select(offset => nameServers[(selectedIndex + offset) % nameServers.Count]);
+            if (SelectionStrategy == DnsSelectionStrategy.Failover) {
+                candidates = candidates.OrderBy(host => failureOrder.TryGetValue(host, out long order) ? order : 0);
+            }
+            foreach (string candidate in candidates) {
                 if (!IsUnavailable(candidate)) return candidate;
             }
-            return nameServers[selectedIndex];
+            return LeastRecentlyFailed(nameServers);
         }
 
         private void SelectHostNameStrategyCore() {
@@ -617,7 +645,8 @@ namespace DnsClientX {
                     }
 
                     if (hostnameIndex == startIndex) {
-                        Hostname = candidate;
+                        Hostname = LeastRecentlyFailed(hostnames);
+                        hostnameIndex = hostnames.IndexOf(Hostname);
                         break;
                     }
                 }

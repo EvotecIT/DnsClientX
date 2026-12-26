@@ -207,10 +207,12 @@ internal sealed class DnsServiceBrowseCache {
     private Dictionary<string, string>? Metadata(string instance) {
         var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (Entry entry in _records.Values.Where(entry => Canonical(entry.Record.Name) == instance && entry.Record.Type == DnsRecordType.TXT).OrderBy(entry => entry.ReceivedAt)) {
+            // Only the first value of a key repeated within one record counts (RFC 6763 section 6.4).
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string text in entry.Record.DataStringsEscaped) {
                 int equal = text.IndexOf('=');
                 string key = equal < 0 ? text : text.Substring(0, equal);
-                if (key.Length > 0) {
+                if (key.Length > 0 && keys.Add(key)) {
                     metadata[key] = equal < 0 ? string.Empty : text.Substring(equal + 1);
                 }
             }

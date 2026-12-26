@@ -85,6 +85,37 @@ internal static class DnsPresentationFormat {
         return new[] { text };
     }
 
+    /// <summary>Reads one or more quoted character-strings as octets. False when the text is anything else.</summary>
+    internal static bool TryReadCharacterStrings(string text, out List<byte[]> strings) {
+        strings = new List<byte[]>();
+        int next = 0;
+        do {
+            if (!TryReadTxtChunk(text, next, out int start, out int end, out next)) return false;
+            strings.Add(DecodeOctets(text.Substring(start + 1, end - start - 2)));
+        } while (next < text.Length);
+        return true;
+    }
+
+    // \DDD is one octet; other characters are sent as UTF-8.
+    private static byte[] DecodeOctets(string value) {
+        var octets = new List<byte>(value.Length);
+        int literal = 0;
+        for (int index = 0; index < value.Length; index++) {
+            if (value[index] != '\\' || index + 1 >= value.Length) continue;
+            octets.AddRange(Encoding.UTF8.GetBytes(value.Substring(literal, index - literal)));
+            if (index + 3 < value.Length && IsDigit(value[index + 1]) && IsDigit(value[index + 2]) && IsDigit(value[index + 3])
+                && int.Parse(value.Substring(index + 1, 3), CultureInfo.InvariantCulture) is int octet && octet <= byte.MaxValue) {
+                octets.Add((byte)octet);
+                index += 3;
+                literal = index + 1;
+            } else {
+                literal = ++index;
+            }
+        }
+        octets.AddRange(Encoding.UTF8.GetBytes(value.Substring(literal)));
+        return octets.ToArray();
+    }
+
     internal static string ConcatenateTxt(string text) {
         if (!TryReadTxtChunk(text, 0, out int start, out int end, out int next)) return Unescape(text);
         string first = Unescape(text.Substring(start + 1, end - start - 2));

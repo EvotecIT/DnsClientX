@@ -47,12 +47,15 @@ public static class DnsWireQueryClient {
         byte[] responseBytes;
         using (var udp = new UdpClient(address.AddressFamily)) {
             responseBytes = await DnsWireResolveUdp.SendQueryOverUdp(
-                udp, queryBytes, address, port, timeoutMilliseconds, cancellationToken).ConfigureAwait(false);
+                udp, queryBytes, address, port, timeoutMilliseconds, cancellationToken,
+                isReply: datagram => DnsWireResolveUdp.IsReplyTo(query, datagram)).ConfigureAwait(false);
         }
 
-        DnsResponse response = await DnsWire.DeserializeDnsWireResponse(null, false, responseBytes, query).ConfigureAwait(false);
+        DnsResponse response;
         Transport transport = Transport.Udp;
-        if (response.IsTruncated && useTcpFallback) {
+        if (!useTcpFallback || !DnsWireResolveUdp.IsTruncated(responseBytes)) {
+            response = await DnsWire.DeserializeDnsWireResponse(null, false, responseBytes, query).ConfigureAwait(false);
+        } else {
             int truncatedBytes = responseBytes.Length;
             responseBytes = await DnsWireResolveTcp.SendQueryOverTcp(
                 queryBytes, address.ToString(), port, timeoutMilliseconds, cancellationToken).ConfigureAwait(false);

@@ -55,10 +55,10 @@ namespace DnsClientX.Tests {
                 var responses = await ClientX.QueryDns(request);
 
                 Assert.Equal(4, responses.Length);
-                Assert.Equal(2, calls.Count);
-                Assert.Equal(new[] { "host1.example.com", "host2.example.com" }, calls[0].Names);
-                Assert.Equal(DnsRecordType.A, calls[0].Type);
-                Assert.Equal(DnsRecordType.MX, calls[1].Type);
+                // Every name and type runs on its own, so a retry can repeat only the one that failed.
+                Assert.Equal(new[] { "host1.example.com", "host2.example.com", "host1.example.com", "host2.example.com" },
+                    calls.Select(call => Assert.Single(call.Names)));
+                Assert.Equal(new[] { DnsRecordType.A, DnsRecordType.A, DnsRecordType.MX, DnsRecordType.MX }, calls.Select(call => call.Type));
                 Assert.Contains(responses, r => r.Questions[0].Type == DnsRecordType.MX);
             } finally {
                 ClientX.QueryDnsRequestOverride = null;

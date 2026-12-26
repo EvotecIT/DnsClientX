@@ -27,7 +27,8 @@ namespace DnsClientX {
             DnsRecordType type, bool requestDnsSec, bool validateDnsSec, bool debug, Configuration configuration, CancellationToken cancellationToken) {
             string url = string.Concat($"?name={name.UrlEncode()}",
                 type == DnsRecordType.A ? "" : $"&type={type.ToString().UrlEncode()}",
-                requestDnsSec == false ? "" : $"&do=1", validateDnsSec == false ? "" : $"&cd=1");
+                requestDnsSec ? "&do=1" : "", validateDnsSec || configuration.CheckingDisabled ? "&cd=1" : "",
+                ClientSubnet(configuration) is string subnet ? $"&edns_client_subnet={subnet.UrlEncode()}" : "");
 
             using HttpRequestMessage req = new(HttpMethod.Get, DnsHttpRequestUri.Build(configuration, url));
             DnsHttpRequestSettings.Configure(req, configuration);
@@ -82,6 +83,11 @@ namespace DnsClientX {
             }
         }
 
+        private static string? ClientSubnet(Configuration configuration) {
+            string? subnet = configuration.EdnsOptions != null ? configuration.EdnsOptions.Subnet?.Subnet : configuration.Subnet;
+            return string.IsNullOrEmpty(subnet) ? null : subnet;
+        }
+
         /// <summary>
         /// Sends a DNS query in JSON format using HTTP POST and returns the response.
         /// </summary>
@@ -94,9 +100,10 @@ namespace DnsClientX {
             if (requestDnsSec) {
                 payload.Do = 1;
             }
-            if (validateDnsSec) {
+            if (validateDnsSec || configuration.CheckingDisabled) {
                 payload.Cd = 1;
             }
+            payload.EdnsClientSubnet = ClientSubnet(configuration);
             string json = DnsJson.Serialize(payload, DnsJsonContext.Default.ResolveRequest);
 
             using HttpRequestMessage req = new(HttpMethod.Post, DnsHttpRequestUri.Build(configuration)) {

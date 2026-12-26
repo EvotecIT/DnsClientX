@@ -63,7 +63,7 @@ namespace DnsClientX {
                     return DnsWireNameCodec.ToCanonicalWire(data);
                 case DnsRecordType.TXT:
                 case DnsRecordType.SPF:
-                    return BuildTxtRdata(Unquote(data));
+                    return BuildTxtRdata(data.Trim());
                 case DnsRecordType.MX:
                     return BuildPreferenceName(data, type);
                 case DnsRecordType.SRV:
@@ -126,7 +126,8 @@ namespace DnsClientX {
                 throw new ArgumentException("CAA tag must contain 1-15 ASCII letters or digits.", nameof(data));
             }
             byte[] tag = Encoding.ASCII.GetBytes(tagText);
-            byte[] value = Encoding.UTF8.GetBytes(Unquote(parts[2]));
+            byte[] value = DnsPresentationFormat.TryReadCharacterStrings(parts[2], out var strings) && strings.Count == 1
+                ? strings[0] : Encoding.UTF8.GetBytes(Unquote(parts[2]));
             using var stream = new MemoryStream();
             stream.WriteByte(flags);
             stream.WriteByte((byte)tag.Length);
@@ -136,14 +137,19 @@ namespace DnsClientX {
         }
 
         private static byte[] BuildTxtRdata(string text) {
-            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            // Quoted text is one or more character-strings with escapes. Anything else is the literal value.
+            if (!DnsPresentationFormat.TryReadCharacterStrings(text, out var strings)) {
+                strings = new System.Collections.Generic.List<byte[]> { Encoding.UTF8.GetBytes(Unquote(text)) };
+            }
             using var stream = new MemoryStream();
-            if (bytes.Length == 0) stream.WriteByte(0);
-            for (int offset = 0; offset < bytes.Length;) {
-                int count = Math.Min(byte.MaxValue, bytes.Length - offset);
-                stream.WriteByte((byte)count);
-                stream.Write(bytes, offset, count);
-                offset += count;
+            foreach (byte[] bytes in strings) {
+                int offset = 0;
+                do {
+                    int count = Math.Min(byte.MaxValue, bytes.Length - offset);
+                    stream.WriteByte((byte)count);
+                    stream.Write(bytes, offset, count);
+                    offset += count;
+                } while (offset < bytes.Length);
             }
             return stream.ToArray();
         }

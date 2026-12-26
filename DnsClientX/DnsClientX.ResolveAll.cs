@@ -29,16 +29,7 @@ namespace DnsClientX {
         public async Task<DnsAnswer[]> ResolveAll(string name, DnsRecordType type = DnsRecordType.A, bool requestDnsSec = false, bool validateDnsSec = false, bool retryOnTransient = true, int maxRetries = 3, int retryDelayMs = 100, CancellationToken cancellationToken = default) {
             DnsResponse? res;
             try {
-                res = retryOnTransient && maxRetries > 1
-                    ? await RetryAsync(
-                        () => Resolve(name, type, requestDnsSec, validateDnsSec, false, false, 1, 0, cancellationToken: cancellationToken),
-                        maxRetries,
-                        retryDelayMs,
-                        EndpointConfiguration.SelectionStrategy == DnsSelectionStrategy.Failover ? EndpointConfiguration.AdvanceToNextHostname : null,
-                        null,
-                        true,
-                        cancellationToken).ConfigureAwait(false)
-                    : await Resolve(name, type, requestDnsSec, validateDnsSec, false, false, 1, 0, cancellationToken: cancellationToken).ConfigureAwait(false);
+                res = await Resolve(name, type, requestDnsSec, validateDnsSec, false, retryOnTransient && maxRetries > 1, maxRetries, retryDelayMs, cancellationToken: cancellationToken).ConfigureAwait(false);
             } catch (DnsClientException ex) {
                 res = ex.Response;
             }
@@ -66,16 +57,7 @@ namespace DnsClientX {
         public async Task<DnsAnswer[]> ResolveAll(string name, string filter, DnsRecordType type = DnsRecordType.A, bool requestDnsSec = false, bool validateDnsSec = false, bool retryOnTransient = true, int maxRetries = 3, int retryDelayMs = 100, CancellationToken cancellationToken = default) {
             DnsResponse? res;
             try {
-                res = retryOnTransient && maxRetries > 1
-                    ? await RetryAsync(
-                        () => Resolve(name, type, requestDnsSec, validateDnsSec, false, false, 1, 0, cancellationToken: cancellationToken),
-                        maxRetries,
-                        retryDelayMs,
-                        EndpointConfiguration.SelectionStrategy == DnsSelectionStrategy.Failover ? EndpointConfiguration.AdvanceToNextHostname : null,
-                        null,
-                        true,
-                        cancellationToken).ConfigureAwait(false)
-                    : await Resolve(name, type, requestDnsSec, validateDnsSec, false, false, 1, 0, cancellationToken: cancellationToken).ConfigureAwait(false);
+                res = await Resolve(name, type, requestDnsSec, validateDnsSec, false, retryOnTransient && maxRetries > 1, maxRetries, retryDelayMs, cancellationToken: cancellationToken).ConfigureAwait(false);
             } catch (DnsClientException ex) {
                 res = ex.Response;
             }
@@ -105,16 +87,7 @@ namespace DnsClientX {
         public async Task<DnsAnswer[]> ResolveAll(string name, Regex regexPattern, DnsRecordType type = DnsRecordType.A, bool requestDnsSec = false, bool validateDnsSec = false, bool retryOnTransient = true, int maxRetries = 3, int retryDelayMs = 100, CancellationToken cancellationToken = default) {
             DnsResponse? res;
             try {
-                res = retryOnTransient && maxRetries > 1
-                    ? await RetryAsync(
-                        () => Resolve(name, type, requestDnsSec, validateDnsSec, false, false, 1, 0, cancellationToken: cancellationToken),
-                        maxRetries,
-                        retryDelayMs,
-                        EndpointConfiguration.SelectionStrategy == DnsSelectionStrategy.Failover ? EndpointConfiguration.AdvanceToNextHostname : null,
-                        null,
-                        true,
-                        cancellationToken).ConfigureAwait(false)
-                    : await Resolve(name, type, requestDnsSec, validateDnsSec, false, false, 1, 0, cancellationToken: cancellationToken).ConfigureAwait(false);
+                res = await Resolve(name, type, requestDnsSec, validateDnsSec, false, retryOnTransient && maxRetries > 1, maxRetries, retryDelayMs, cancellationToken: cancellationToken).ConfigureAwait(false);
             } catch (DnsClientException ex) {
                 res = ex.Response;
             }

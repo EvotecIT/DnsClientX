@@ -328,10 +328,11 @@ namespace DnsClientX {
                         _globalLimiter.Release();
                     }
                 } finally {
-                    if (limiter != null) limiter.Release();
+                    if (limiter != null) ReleaseEndpoint(limiter, ep);
                 }
             } catch (OperationCanceledException oce) when (!ct.IsCancellationRequested) {
-                response = MakeError(ep, name, type, DnsQueryErrorCode.Timeout, oce.Message, oce);
+                response = MakeError(ep, name, type, DnsQueryErrorCode.Timeout,
+                    $"The query timed out after {(int)timeout.TotalMilliseconds} milliseconds.", oce);
             } catch (OperationCanceledException) {
                 throw;
             } catch (Exception ex) {
@@ -350,6 +351,18 @@ namespace DnsClientX {
 
             StampResponse(ep, response, sw.Elapsed);
             return (response, ep, sw.Elapsed);
+        }
+
+        // A canceled caller returns at once, but each unanswered stream query keeps one slot of the endpoint's limit.
+        private void ReleaseEndpoint(SemaphoreSlim limiter, DnsResolverEndpoint ep) {
+            Task? pending = _clients.TryGetValue(EndpointKey(ep), out Lazy<ClientX>? client) && client.IsValueCreated
+                ? client.Value.TakeAbandonedQuery() : null;
+            if (pending == null) {
+                limiter.Release();
+            } else {
+                _ = pending.ContinueWith(_ => limiter.Release(), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
         }
 
         private SemaphoreSlim? GetLimiter(DnsResolverEndpoint ep) {

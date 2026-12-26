@@ -192,7 +192,9 @@ namespace DnsClientX {
         private static void ParseRecord(List<Token> tokens, bool ownerOmitted, int line, ParseState state) {
             int index = 0;
             string? owner = null;
-            if (!ownerOmitted && !IsRecordModifier(tokens[0].Value)) {
+            // A line that does not start with a blank starts with its owner (RFC 1035 section 5.1), also when
+            // that name looks like a TTL, class or type: "10" in a reverse zone, or hosts named "ns" and "mx".
+            if (!ownerOmitted) {
                 owner = tokens[index++].Value;
                 state.LastOwner = MakeAbsolute(owner, state.Origin);
             } else if (state.LastOwner == null) {
@@ -372,21 +374,15 @@ namespace DnsClientX {
         }
 
         private static bool TryParseRecordType(string value, out DnsRecordType type) {
-            if (Enum.TryParse(value, true, out type)) return true;
+            type = default;
+            // Enum parsing also accepts numbers and lists, which are not record types.
+            if (value.Length > 0 && char.IsLetter(value[0]) && value.IndexOf(',') < 0 && Enum.TryParse(value, true, out type)) return true;
             if (value.StartsWith("TYPE", StringComparison.OrdinalIgnoreCase)
                 && ushort.TryParse(value.Substring(4), NumberStyles.None, CultureInfo.InvariantCulture, out ushort numeric)) {
                 type = (DnsRecordType)numeric;
                 return true;
             }
             return false;
-        }
-
-        private static bool IsRecordModifier(string value) {
-            return value.Equals("IN", StringComparison.OrdinalIgnoreCase)
-                || value.Equals("CH", StringComparison.OrdinalIgnoreCase)
-                || value.Equals("HS", StringComparison.OrdinalIgnoreCase)
-                || TryParseTtl(value, out _)
-                || TryParseRecordType(value, out _);
         }
 
         private static string MakeAbsolute(string name, string? origin) {

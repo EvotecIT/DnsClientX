@@ -52,7 +52,7 @@ namespace DnsClientX {
             Append(builder, requestDnsSec && (edns?.CompactAnswersOk ?? true) ? "co" : "no-co");
             Append(builder, (edns?.EnableEdns ?? configuration.EnableEdns) ? "edns" : "no-edns");
             Append(builder, (edns?.UdpBufferSize ?? configuration.UdpBufferSize).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            Append(builder, edns?.Subnet?.Subnet ?? configuration.Subnet ?? string.Empty);
+            Append(builder, (edns != null ? edns.Subnet?.Subnet : configuration.Subnet) ?? string.Empty);
             IEnumerable<EdnsOption>? options = edns?.GetEffectiveOptions();
             if (options != null) {
                 foreach (EdnsOption option in options) Append(builder, Convert.ToBase64String(option.ToByteArray()));

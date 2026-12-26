@@ -57,7 +57,8 @@ internal static class DnsRecordDataPresentation {
     }
 
     internal static string Encoded(string data, DnsRecordType type) {
-        string[] parts = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        // Some resolvers keep the zone file parentheses around long values.
+        string[] parts = data.Split(new[] { ' ', '\t', '\r', '\n', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 4) return data;
         string payload = string.Concat(parts.Skip(3));
         if (type is DnsRecordType.DNSKEY or DnsRecordType.CDNSKEY) {

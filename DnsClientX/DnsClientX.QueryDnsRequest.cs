@@ -88,11 +88,7 @@ namespace DnsClientX {
             using var resolver = new DnsMultiResolver(endpoints, options);
             var responses = new List<DnsResponse>();
             foreach (var recordType in request.RecordTypes) {
-                var result = await ExecuteWithRetryAsync(
-                    request,
-                    () => resolver.QueryBatchAsync(namesToUse, recordType, cancellationToken),
-                    cancellationToken).ConfigureAwait(false);
-                responses.AddRange(result);
+                responses.AddRange(await QueryBatchWithRetryAsync(resolver, request, namesToUse, recordType, cancellationToken).ConfigureAwait(false));
             }
 
             return responses.ToArray();
@@ -139,28 +135,26 @@ namespace DnsClientX {
             IEnumerable<DnsResponse> responses;
             if (request.AllServers || request.Fallback) {
                 var aggregated = new List<DnsResponse>();
+                var pending = EnumerateRequestQueries(namesToUse, request.RecordTypes).ToList();
                 foreach (string serverName in serverOrder) {
                     using var client = CreateClientForServer(request, serverName, ednsOptions);
-                    bool succeeded = false;
-                    await foreach (DnsResponse[] batch in DnsConcurrentStream.Execute(
-                        EnumerateRequestQueries(namesToUse, request.RecordTypes),
-                        (query, token) => QueryOneWithRequestAsync(client, request, query.Name, query.Type, token),
-                        request.EffectiveMaxConcurrency, preserveOrder: true, cancellationToken).ConfigureAwait(false)) {
+                    var unanswered = new List<(string Name, DnsRecordType Type)>();
+                    await foreach (var (query, batch) in QueryPendingAsync(client, request, pending, preserveOrder: true, cancellationToken).ConfigureAwait(false)) {
                         aggregated.AddRange(batch);
-                        succeeded |= batch.Any(response => response.Status == DnsResponseCode.NoError);
+                        if (batch.All(response => response.Status != DnsResponseCode.NoError)) unanswered.Add(query);
                     }
-                    if (!request.AllServers && succeeded) {
-                        break;
+                    if (!request.AllServers) {
+                        // The next server is asked only for what this one could not answer.
+                        pending = unanswered;
+                        if (pending.Count == 0) break;
                     }
                 }
 
                 responses = aggregated;
             } else {
                 string serverName = serverOrder[0];
-                responses = await ExecuteWithRetryAsync(request, async () => {
-                    using var client = CreateClientForServer(request, serverName, ednsOptions);
-                    return await QueryWithRequestAsync(client, request, namesToUse, cancellationToken).ConfigureAwait(false);
-                }, cancellationToken).ConfigureAwait(false);
+                using var client = CreateClientForServer(request, serverName, ednsOptions);
+                responses = await QueryWithRequestAsync(client, request, namesToUse, cancellationToken).ConfigureAwait(false);
             }
 
             return responses.ToArray();
@@ -172,53 +166,50 @@ namespace DnsClientX {
         }
 
         private static async Task<DnsResponse[]> ExecuteProviderAsync(ResolveDnsRequest request, string[] namesToUse, EdnsOptions? ednsOptions, DnsEndpoint provider, CancellationToken cancellationToken) {
-            return await ExecuteWithRetryAsync(request, async () => {
-                using var client = CreateClientForProvider(request, provider, ednsOptions);
-                return await QueryWithRequestAsync(client, request, namesToUse, cancellationToken).ConfigureAwait(false);
-            }, cancellationToken).ConfigureAwait(false);
+            using var client = CreateClientForProvider(request, provider, ednsOptions);
+            return await QueryWithRequestAsync(client, request, namesToUse, cancellationToken).ConfigureAwait(false);
         }
 
         private static async Task<DnsResponse[]> ExecuteExplicitEndpointAsync(ResolveDnsRequest request, DnsResolverEndpoint endpoint, string[] namesToUse, EdnsOptions? ednsOptions, CancellationToken cancellationToken) {
-            return await ExecuteWithRetryAsync(request, async () => {
-                using var client = CreateClientForEndpoint(request, endpoint, ednsOptions);
-                return await QueryWithRequestAsync(
-                    client,
-                    request,
-                    namesToUse,
-                    cancellationToken,
-                    requestDnsSecOverride: request.ShouldRequestDnsSec || endpoint.DnsSecOk == true).ConfigureAwait(false);
-            }, cancellationToken).ConfigureAwait(false);
+            using var client = CreateClientForEndpoint(request, endpoint, ednsOptions);
+            return await QueryWithRequestAsync(client, request, namesToUse, cancellationToken,
+                requestDnsSecOverride: request.ShouldRequestDnsSec || endpoint.DnsSecOk == true).ConfigureAwait(false);
         }
 
+        /// <summary>Runs each name and type on its own, so a retry repeats only what failed and keeps every other answer.</summary>
         private static async Task<DnsResponse[]> QueryWithRequestAsync(ClientX client, ResolveDnsRequest request, string[] namesToUse, CancellationToken cancellationToken, bool? requestDnsSecOverride = null) {
-            var overrideHandler = QueryDnsRequestOverride;
-            if (overrideHandler != null) {
-                var overridden = new List<DnsResponse>();
-                foreach (var recordType in request.RecordTypes) {
-                    overridden.AddRange(await overrideHandler(request, namesToUse, recordType, cancellationToken).ConfigureAwait(false));
-                }
-
-                return overridden.ToArray();
-            }
-
             var responses = new List<DnsResponse>();
-            foreach (var recordType in request.RecordTypes) {
-                var result = await client.Resolve(
-                    namesToUse,
-                    recordType,
-                    requestDnsSec: requestDnsSecOverride ?? request.ShouldRequestDnsSec,
-                    validateDnsSec: request.ShouldValidateDnsSec,
-                    returnAllTypes: false,
-                    retryOnTransient: false,
-                    maxRetries: 1,
-                    retryDelayMs: request.RetryDelayMs,
-                    typedRecords: request.TypedRecords,
-                    parseTypedTxtRecords: request.ParseTypedTxtRecords,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-                responses.AddRange(result);
+            bool keepFailures = KeepsFailures(request, namesToUse);
+            await foreach (DnsResponse[] batch in DnsConcurrentStream.Execute(
+                EnumerateRequestQueries(namesToUse, request.RecordTypes),
+                (query, token) => QueryOneWithRequestAsync(client, request, query.Name, query.Type, token, keepFailures, requestDnsSecOverride),
+                request.EffectiveMaxConcurrency, preserveOrder: true, cancellationToken).ConfigureAwait(false)) {
+                responses.AddRange(batch);
             }
-
             return responses.ToArray();
+        }
+
+        /// <summary>A single query reports failure as an exception. In a batch it becomes that query's own response.</summary>
+        private static bool KeepsFailures(ResolveDnsRequest request, string[] names) =>
+            request.Fallback || request.AllServers || (long)names.Length * request.RecordTypes.Length > 1;
+
+        /// <summary>Repeats only the names that failed.</summary>
+        private static async Task<DnsResponse[]> QueryBatchWithRetryAsync(DnsMultiResolver resolver, ResolveDnsRequest request,
+            string[] names, DnsRecordType type, CancellationToken cancellationToken) {
+            var results = new DnsResponse[names.Length];
+            int[] pending = Enumerable.Range(0, names.Length).ToArray();
+            try {
+                await ExecuteWithRetryAsync(request, async () => {
+                    DnsResponse[] batch = await resolver.QueryBatchAsync(
+                        pending.Select(index => names[index]).ToArray(), type, cancellationToken).ConfigureAwait(false);
+                    for (int i = 0; i < batch.Length; i++) results[pending[i]] = batch[i];
+                    pending = pending.Where((_, i) => DnsQueryDiagnostics.IsTransient(batch[i])).ToArray();
+                    return batch;
+                }, cancellationToken).ConfigureAwait(false);
+            } catch (Exception ex) when (IsNonCallerTransientFailure(ex, cancellationToken) && results.All(result => result != null)) {
+                // Every name already has a response from an earlier attempt.
+            }
+            return results;
         }
 
         private static async Task<DnsResponse[]> ExecuteWithRetryAsync(ResolveDnsRequest request, Func<Task<DnsResponse[]>> query, CancellationToken cancellationToken) {
@@ -252,7 +243,7 @@ namespace DnsClientX {
 
         /// <summary>Owns one query's retry outcome and failure envelope without erasing sibling results.</summary>
         private static async Task<DnsResponse[]> QueryOneWithRequestAsync(ClientX client, ResolveDnsRequest request,
-            string name, DnsRecordType type, CancellationToken cancellationToken, bool? requestDnsSecOverride = null) {
+            string name, DnsRecordType type, CancellationToken cancellationToken, bool keepFailures, bool? requestDnsSecOverride = null) {
             try {
                 return await ExecuteWithRetryAsync(request, async () => {
                     var overrideHandler = QueryDnsRequestOverride;
@@ -263,22 +254,34 @@ namespace DnsClientX {
                         request.ShouldValidateDnsSec, false, false, 1, request.RetryDelayMs,
                         request.TypedRecords, request.ParseTypedTxtRecords, cancellationToken).ConfigureAwait(false) };
                 }, cancellationToken).ConfigureAwait(false);
-            } catch (Exception ex) when ((request.Fallback || request.AllServers)
+            } catch (Exception ex) when (keepFailures
                 && IsNonCallerTransientFailure(ex, cancellationToken)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 DnsResponse failure = ex is DnsClientException { Response: { } response }
                     ? response.Clone() : new DnsResponse { Status = DnsResponseCode.ServerFailure };
-                failure.Questions = new[] { new DnsQuestion { Name = name, OriginalName = name, Type = type } };
+                // The failed attempt knows its server. The shared configuration may have moved to another one since.
+                bool hasServer = failure.ServerAddress != null;
+                DnsQuestion question = hasServer && failure.Questions?.Length > 0 ? failure.Questions[0] : new DnsQuestion();
+                question.Name = name;
+                question.OriginalName = name;
+                question.Type = type;
+                failure.Questions = new[] { question };
                 failure.ErrorCode = DnsQueryDiagnostics.ClassifyFailure(ex);
                 failure.Exception = ex;
                 if (string.IsNullOrEmpty(failure.Error)) {
                     failure.Error = ex.Message;
                 }
                 failure.RetryCount = request.RetryCount - 1;
-                failure.AddServerDetails(client.EndpointConfiguration);
+                if (!hasServer) failure.AddServerDetails(client.EndpointConfiguration);
                 return new[] { failure };
             }
         }
+
+        private static IAsyncEnumerable<((string Name, DnsRecordType Type) Query, DnsResponse[] Responses)> QueryPendingAsync(ClientX client,
+            ResolveDnsRequest request, IEnumerable<(string Name, DnsRecordType Type)> queries, bool preserveOrder, CancellationToken cancellationToken) =>
+            DnsConcurrentStream.Execute(queries, async (query, token) => (query,
+                await QueryOneWithRequestAsync(client, request, query.Name, query.Type, token, keepFailures: true).ConfigureAwait(false)),
+                request.EffectiveMaxConcurrency, preserveOrder, cancellationToken);
 
         private static IEnumerable<(string Name, DnsRecordType Type)> EnumerateRequestQueries(string[] names,
             DnsRecordType[] types) {
