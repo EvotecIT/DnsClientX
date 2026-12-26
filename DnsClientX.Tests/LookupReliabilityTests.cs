@@ -26,6 +26,10 @@ public class LookupReliabilityTests {
             send(wrongId);
             send(wrongName);
             send(new byte[] { query[0], query[1] });
+            byte[] twoQuestions = Answer(query);
+            twoQuestions[5] = 2;
+            twoQuestions[13] = (byte)'x';
+            send(twoQuestions);
             byte[] noQuestion = Answer(query);
             noQuestion[2] |= 0x02;
             noQuestion[5] = 0;

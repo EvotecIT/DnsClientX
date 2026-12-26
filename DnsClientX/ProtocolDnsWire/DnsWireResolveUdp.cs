@@ -203,11 +203,13 @@ namespace DnsClientX {
             // A response (QR) to a standard query (opcode 0).
             if (datagram.Length < 12 || (datagram[2] & 0xF8) != 0x80
                 || ((datagram[0] << 8) | datagram[1]) != query.TransactionId) return false;
-            if (datagram[4] != 0 || datagram[5] != 1
-                || !DnsWireMessageParser.TryParseQuestion(datagram, 0, out DnsWireQuestionInfo question)) {
-                // The full parser explains what is wrong. A cut-off reply skips that parser, so it has to match here.
-                return !IsTruncated(datagram);
+            bool hasQuestion = DnsWireMessageParser.TryParseQuestion(datagram, 0, out DnsWireQuestionInfo question);
+            if (IsTruncated(datagram) && (!hasQuestion || datagram[4] != 0 || datagram[5] != 1)) {
+                // The full parser never sees a cut-off reply, so a malformed one has to be left out here.
+                return false;
             }
+            // The full parser explains what is wrong with any other reply.
+            if (!hasQuestion) return true;
             try {
                 return question.Type == (ushort)query.Type && question.Class == query.QueryClass
                     && DnsWireNameCodec.Canonical(question.Name) == DnsWireNameCodec.Canonical(query.Name);

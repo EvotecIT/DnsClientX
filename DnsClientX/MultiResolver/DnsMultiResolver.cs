@@ -315,22 +315,23 @@ namespace DnsClientX {
                 // Waiting behind a busy endpoint must not occupy a global execution slot.
                 SemaphoreSlim? limiter = GetLimiter(ep);
                 if (limiter != null) await limiter.WaitAsync(cts.Token).ConfigureAwait(false);
-                bool answered = false;
+                bool mayBePending = false;
                 try {
                     await _globalLimiter.WaitAsync(cts.Token).ConfigureAwait(false);
                     try {
+                        mayBePending = true;
                         var resolver = ResolveOverride;
                         if (resolver != null) {
                             response = await resolver(ep, name, type, cts.Token).ConfigureAwait(false);
                         } else {
                             response = await PerformQuery(ep, name, type, cts.Token).ConfigureAwait(false);
                         }
-                        answered = response.ErrorCode != DnsQueryErrorCode.Timeout;
+                        mayBePending = response.ErrorCode == DnsQueryErrorCode.Timeout;
                     } finally {
                         _globalLimiter.Release();
                     }
                 } finally {
-                    if (limiter != null) ReleaseEndpoint(limiter, ep, answered);
+                    if (limiter != null) ReleaseEndpoint(limiter, ep, mayBePending);
                 }
             } catch (OperationCanceledException oce) when (!ct.IsCancellationRequested) {
                 response = MakeError(ep, name, type, DnsQueryErrorCode.Timeout,
@@ -356,8 +357,8 @@ namespace DnsClientX {
         }
 
         // A canceled caller returns at once, but its unanswered stream query still counts against the endpoint's limit.
-        private void ReleaseEndpoint(SemaphoreSlim limiter, DnsResolverEndpoint ep, bool answered) {
-            Task pending = !answered && _options.EnableResponseCache
+        private void ReleaseEndpoint(SemaphoreSlim limiter, DnsResolverEndpoint ep, bool mayBePending) {
+            Task pending = mayBePending && _options.EnableResponseCache
                 && _clients.TryGetValue(EndpointKey(ep), out Lazy<ClientX>? client) && client.IsValueCreated
                 ? client.Value.WhenAbandonedQueriesEnd() : Task.CompletedTask;
             if (pending.IsCompleted) {
