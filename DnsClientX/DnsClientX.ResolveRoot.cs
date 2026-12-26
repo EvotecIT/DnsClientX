@@ -177,7 +177,7 @@ namespace DnsClientX {
                 IReadOnlyList<RootDnsSecSegment> segments = state.ValidationSegments.Count == 0
                     ? new[] { new RootDnsSecSegment(response, normalizedName, type, aliasOnly: false) }
                     : state.ValidationSegments;
-                bool insecureSegment = false;
+                DnsSecValidationResult? insecureSegment = null;
                 if (segments.Any(segment => !segment.AliasOnly)) {
                     foreach (RootDnsSecSegment segment in segments) {
                         validation = segment.AliasOnly
@@ -187,7 +187,7 @@ namespace DnsClientX {
                                 cancellationToken).ConfigureAwait(false);
                         if (validation.Status == DnsSecValidationStatus.Bogus
                             || validation.Status == DnsSecValidationStatus.Indeterminate) break;
-                        insecureSegment |= validation.Status == DnsSecValidationStatus.Insecure;
+                        if (validation.Status == DnsSecValidationStatus.Insecure) insecureSegment ??= validation;
                     }
                 }
                 if (validation.Status != DnsSecValidationStatus.Bogus
@@ -199,11 +199,10 @@ namespace DnsClientX {
                     validation = DnsSecValidationResult.Bogus(
                         "An iterative alias response claimed NXDOMAIN but its final target did not.");
                 }
-                if (insecureSegment
+                if (insecureSegment != null
                     && validation.Status != DnsSecValidationStatus.Bogus
                     && validation.Status != DnsSecValidationStatus.Indeterminate) {
-                    validation = DnsSecValidationResult.Insecure(
-                        "At least one authenticated iterative answer segment crosses an unsigned delegation.");
+                    validation = insecureSegment.Value;
                 }
                 response.DnsSecValidationStatus = validation.Status;
                 response.DnsSecCompactDenial &= validation.Status == DnsSecValidationStatus.Secure;

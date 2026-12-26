@@ -9,6 +9,7 @@ mistake in it. Run with `uv run DnsClientX.Tests/Vectors/generate-dnssec-vectors
 Every run creates a new throwaway key, so the whole file changes.
 """
 import base64
+import hashlib
 import pathlib
 
 import dns.dnssec
@@ -29,12 +30,26 @@ zone_key = dns.dnssec.make_dnskey(longer.public_key(), dns.dnssec.Algorithm.RSAS
 keys = dns.rrset.from_rdata(ZONE, 3600, dnskey, zone_key)
 
 
-def signed(owner, rdtype, *rdata):
+def signed(owner, rdtype, *rdata, zone=ZONE):
     rrset = dns.rrset.from_text(owner, 3600, "IN", rdtype, *rdata)
-    signature = dns.dnssec.sign(rrset, private, ZONE, dnskey, inception=INCEPTION, expiration=EXPIRATION)
+    signature = dns.dnssec.sign(rrset, private, zone, dnskey, inception=INCEPTION, expiration=EXPIRATION)
     signatures = dns.rrset.from_rdata(rrset.name, 3600, signature)
-    dns.dnssec.validate(rrset, signatures, {ZONE: keys}, now=NOW)
+    dns.dnssec.validate(rrset, signatures, {zone: dns.rrset.from_rdata(zone, 3600, dnskey, zone_key)}, now=NOW)
     return [rrset, signatures]
+
+
+HEX = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+
+
+def nsec3(name, types=None, opt_out=0, iterations=0, salt="-"):
+    """The record of an existing name, or without types one that covers a missing name."""
+    digest = dns.dnssec.nsec3_hash(name, None if salt == "-" else salt, iterations, 1)
+    number = int(digest, 32)
+
+    def text(value):
+        return "".join(HEX[(value >> shift) & 31] for shift in range(155, -1, -5))
+    owner = number if types is not None else number - 1
+    return signed(f"{text(owner)}.example.com.", "NSEC3", f"1 {opt_out} {iterations} {salt} {text(number + 1)} {types or ''}".strip())
 
 
 def message(qname, qtype, answer=(), authority=(), rcode=0):
@@ -54,6 +69,29 @@ sub_wildcard = signed("a.*.sub.example.com.", "NSEC", "www.example.com. A RRSIG 
 last = signed("www.example.com.", "NSEC", "example.com. A RRSIG NSEC")
 to_ent = signed("example.com.", "NSEC", "a.ent.example.com. NS SOA RRSIG NSEC DNSKEY")
 below_ent = signed("a.ent.example.com.", "NSEC", "z.example.com. A RRSIG NSEC")
+wild = signed("*.wild.example.com.", "NSEC", "z.example.com. A RRSIG NSEC")
+CHILD = dns.name.from_text("child.example.com.")
+
+
+def ds_text(algorithm, hash_name, digest_type, wrong=False):
+    digest = hashlib.new(hash_name, CHILD.to_digestable() + dnskey.to_digestable()).hexdigest()
+    return f"{dns.dnssec.key_id(dnskey)} {algorithm} {digest_type} {'00' + digest[2:] if wrong else digest}"
+
+
+def delegation(*records):
+    return message(CHILD, "DS", signed("child.example.com.", "DS", *records))
+
+
+def missing(iterations=0, opt_out=0):
+    return (nsec3("example.com.", "NS SOA RRSIG DNSKEY NSEC3PARAM", iterations=iterations)
+            + nsec3("missing.example.com.", opt_out=opt_out, iterations=iterations))
+
+
+def nsec3_name_error(**options):
+    return message("missing.example.com.", "A", rcode=3,
+                   authority=missing(**options) + nsec3("*.example.com.", iterations=options.get("iterations", 0)))
+
+
 mixed_case = signed("upper.example.com.", "NSEC", "WWW.Example.COM. A RRSIG NSEC")
 mx = signed("example.com.", "MX", "10 mail.example.com.", "20 mx.example.com.")
 repeated = dns.rrset.from_text("example.com.", 3600, "IN", "MX", "20 mx.example.com.")
@@ -82,6 +120,43 @@ vectors = {
                                        message("foo.ent.example.com.", "A", authority=to_ent + below_ent, rcode=3)),
     "NameError": ("NXDOMAIN for zzz.example.com, which does not exist.",
                   message("zzz.example.com.", "A", authority=apex + last, rcode=3)),
+    "NameErrorAsNoData": ("The same records with NOERROR, although no wildcard exists.",
+                          message("zzz.example.com.", "A", authority=apex + last)),
+    "EmptyNonTerminalNoData": ("No records at ent.example.com, which exists only because of a.ent.example.com.",
+                               message("ent.example.com.", "A", authority=to_ent)),
+    "WildcardNoData": ("No AAAA at x.wild.example.com, which *.wild.example.com with an A record answers for.",
+                       message("x.wild.example.com.", "AAAA", authority=wild)),
+    "WildcardNoDataForExistingType": ("The same denial for A, which the wildcard has.",
+                                      message("x.wild.example.com.", "A", authority=wild)),
+    "Nsec3NameError": ("NXDOMAIN for missing.example.com with NSEC3.", nsec3_name_error()),
+    "Nsec3OptOutNameError": ("The same with Opt-Out, as in com and org.", nsec3_name_error(opt_out=1)),
+    "Nsec3FiftyIterations": ("The same with 50 extra hash iterations.", nsec3_name_error(iterations=50)),
+    "Nsec3TooManyIterations": ("The same with 51 extra hash iterations.", nsec3_name_error(iterations=51)),
+    "Nsec3MixedParameters": ("NXDOMAIN whose records use different salts.",
+                             message("missing.example.com.", "A", authority=missing() + nsec3("*.example.com.", salt="AB"), rcode=3)),
+    "Nsec3MixedIterations": ("NXDOMAIN whose records use 0 and 51 extra hash iterations.",
+                             message("missing.example.com.", "A", authority=missing() + nsec3("*.example.com.", iterations=51), rcode=3)),
+    "Nsec3NoDataWithUnknownFlags": ("No AAAA at www.example.com, beside a record with an unknown flag, 51 iterations and a salt.",
+                                    message("www.example.com.", "AAAA", authority=nsec3("www.example.com.", "A RRSIG")
+                                            + nsec3("other.example.com.", opt_out=2, iterations=51, salt="AB"))),
+    "Nsec3WildcardNoData": ("No AAAA at missing.example.com, which *.example.com with an A record answers for.",
+                            message("missing.example.com.", "AAAA", authority=missing() + nsec3("*.example.com.", "A RRSIG"))),
+    "Nsec3OptOutWildcardNoData": ("The same with Opt-Out.",
+                                  message("missing.example.com.", "AAAA", authority=missing(opt_out=1) + nsec3("*.example.com.", "A RRSIG"))),
+    "Nsec3WildcardNoDataForExistingType": ("The same denial for A, which the wildcard has.",
+                                           message("missing.example.com.", "A", authority=missing() + nsec3("*.example.com.", "A RRSIG"))),
+    "ChildA": ("An address in child.example.com, signed by that zone.",
+               message("www.child.example.com.", "A", signed("www.child.example.com.", "A", "192.0.2.1", zone=CHILD))),
+    "UnsignedChildA": ("An unsigned address at child.example.com itself.",
+                       message(CHILD, "A", [dns.rrset.from_text(CHILD, 3600, "IN", "A", "192.0.2.1")])),
+    "ChildDnsKey": ("The DNSKEY RRset of child.example.com.",
+                    message(CHILD, "DNSKEY", signed("child.example.com.", "DNSKEY", dnskey.to_text(), zone_key.to_text(), zone=CHILD))),
+    "DsSha1": ("A delegation with only a SHA-1 digest.", delegation(ds_text(8, "sha1", 1))),
+    "DsWrongSha256": ("A matching SHA-1 digest beside a SHA-256 digest that matches no key.",
+                      delegation(ds_text(8, "sha1", 1), ds_text(8, "sha256", 2, wrong=True))),
+    "DsUnknownAlgorithm": ("A delegation with the retired algorithm 12.", delegation(ds_text(12, "sha256", 2))),
+    "DsUnknownDigest": ("A delegation with the retired digest type 3.", delegation(ds_text(8, "sha256", 3))),
+    "DsEd25519": ("A delegation with Ed25519, which needs a signature verifier.", delegation(ds_text(15, "sha256", 2))),
 }
 
 ds = dns.dnssec.make_ds(ZONE, dnskey, "SHA256")

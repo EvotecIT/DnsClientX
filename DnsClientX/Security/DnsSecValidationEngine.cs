@@ -93,7 +93,7 @@ namespace DnsClientX {
             DnsRecordType type,
             bool requireTerminal,
             CancellationToken cancellationToken) {
-            bool insecure = false;
+            DnsSecValidationResult? insecure = null;
             foreach (IGrouping<RrsetKey, DnsWireResourceRecord> rrset in rrsets) {
                 if (rrset.Key.Type == DnsRecordType.CNAME
                     && ReadSignatures(response, rrset.Key.Name, rrset.Key.Type, rrset.Key.Class).Count == 0
@@ -108,7 +108,7 @@ namespace DnsClientX {
                 }
                 DnsSecValidationResult result = await ValidateAnswerRrsetAsync(response, rrset.Key, cancellationToken).ConfigureAwait(false);
                 if (result.Status == DnsSecValidationStatus.Bogus || result.Status == DnsSecValidationStatus.Indeterminate) return result;
-                insecure |= result.Status == DnsSecValidationStatus.Insecure;
+                if (result.Status == DnsSecValidationStatus.Insecure) insecure ??= result;
             }
 
             bool rejectedDname = false;
@@ -138,21 +138,17 @@ namespace DnsClientX {
                 if (string.Equals(DnsWireNameCodec.Canonical(name), finalName, StringComparison.Ordinal)) {
                     return DnsSecValidationResult.Indeterminate("The answer did not redirect the iterative query to another name.");
                 }
-                return insecure
-                    ? DnsSecValidationResult.Insecure("The authenticated alias crosses an unsigned delegation.")
-                    : DnsSecValidationResult.Secure("The iterative alias segment was authenticated.");
+                return insecure ?? DnsSecValidationResult.Secure("The iterative alias segment was authenticated.");
             }
             if (!terminal) {
                 DnsSecValidationResult denial = await ValidateNegativeAsync(response, finalName, type, cancellationToken).ConfigureAwait(false);
                 if (denial.Status == DnsSecValidationStatus.Bogus || denial.Status == DnsSecValidationStatus.Indeterminate) return denial;
-                insecure |= denial.Status == DnsSecValidationStatus.Insecure;
+                if (denial.Status == DnsSecValidationStatus.Insecure) insecure ??= denial;
             }
 
-            return insecure
-                ? DnsSecValidationResult.Insecure("A secure delegation chain proved that at least one answer zone is unsigned.")
-                : DnsSecValidationResult.Secure(terminal
-                    ? "The complete answer and delegation chains were validated to a configured trust anchor."
-                    : "The canonical-name chain and authenticated denial for its final target were validated.");
+            return insecure ?? DnsSecValidationResult.Secure(terminal
+                ? "The complete answer and delegation chains were validated to a configured trust anchor."
+                : "The canonical-name chain and authenticated denial for its final target were validated.");
         }
 
         private async Task<DnsSecValidationResult> ValidateAnswerRrsetAsync(DnsResponse response, RrsetKey rrset,
@@ -202,20 +198,21 @@ namespace DnsClientX {
             bool compactDenial = false;
             DnsSecValidationResult result = await ValidateDenialBySignerAsync(response, proofRecords, name, cancellationToken,
                 candidate => {
+                    optOut = false;
                     if (DnsSecProof.ProvesCompactNameError(candidate, name, out bool hasNxName)) {
                         compactDenial = true;
                         return true;
                     }
                     if (hasNxName) return false;
                     return response.Status == DnsResponseCode.NXDomain
-                        ? DnsSecProof.ProvesNameError(candidate, name)
+                        ? DnsSecProof.ProvesNameError(candidate, name, out optOut)
                         : DnsSecProof.ProvesNoData(candidate, name, type, out optOut);
                 },
                 "The authenticated denial records prove the requested name or type does not exist.",
                 requireParent: type == DnsRecordType.DS && DnsWireNameCodec.Canonical(name) != ".").ConfigureAwait(false);
             response.DnsSecCompactDenial = result.Status == DnsSecValidationStatus.Secure && compactDenial;
             return result.Status == DnsSecValidationStatus.Secure && optOut
-                ? DnsSecValidationResult.Insecure("The authenticated DS-absence proof covers the delegation with NSEC3 Opt-Out.")
+                ? DnsSecValidationResult.Insecure("The authenticated denial uses NSEC3 Opt-Out, so an unsigned delegation may exist at the name.")
                 : result;
         }
 
@@ -345,14 +342,32 @@ namespace DnsClientX {
             }
             if (dsSignature.Status != DnsSecValidationStatus.Secure) return new ZoneKeysResult(dsSignature.Status, Array.Empty<DnsSecKey>(), dsSignature.Message);
 
-            bool supportedCombination = false;
-            var dsMatchedKeys = new List<DnsSecKey>();
+            var delegations = new List<(ushort KeyTag, byte Algorithm, byte DigestType, byte[] Digest)>();
+            bool readable = true;
+            bool missingAlgorithm = false;
             foreach (DnsWireResourceRecord dsRecord in dsRecords) {
-                if (!TryReadDs(dsResponse.WireMessage, dsRecord, out ushort keyTag, out byte algorithm, out byte digestType, out byte[] expected)) continue;
-                if ((digestType == 1 || digestType == 2 || digestType == 4)
-                    && DnsSecCrypto.IsSupportedAlgorithm(algorithm, _signatureVerifier)) {
-                    supportedCombination = true;
+                if (!TryReadDs(dsResponse.WireMessage, dsRecord, out ushort keyTag, out byte algorithm, out byte digestType, out byte[] expected)) {
+                    readable = false;
+                } else if (digestType == 1 || digestType == 2 || digestType == 4) {
+                    if (DnsSecCrypto.IsSupportedAlgorithm(algorithm, _signatureVerifier)) {
+                        delegations.Add((keyTag, algorithm, digestType, expected));
+                    } else {
+                        missingAlgorithm |= DnsSecCrypto.IsOptionalAlgorithm(algorithm);
+                    }
                 }
+            }
+            if (delegations.Count == 0) {
+                // The zone can be checked elsewhere, so calling it unsigned would mislead.
+                if (missingAlgorithm) return ZoneKeysResult.Indeterminate($"The zone {zone} is signed with an algorithm that needs a signature verifier or a newer .NET version.");
+                // RFC 4035 section 5.2: a zone that nobody here can check counts as unsigned.
+                return readable
+                    ? ZoneKeysResult.Insecure($"The authenticated DS RRset for {zone} uses no supported algorithm or digest.")
+                    : ZoneKeysResult.Bogus($"The authenticated DS RRset for {zone} cannot be read.");
+            }
+            // RFC 4509 section 3: a SHA-1 digest must not weaken a zone that also publishes a stronger one.
+            if (delegations.Any(item => item.DigestType != 1)) delegations.RemoveAll(item => item.DigestType == 1);
+            var dsMatchedKeys = new List<DnsSecKey>();
+            foreach ((ushort keyTag, byte algorithm, byte digestType, byte[] expected) in delegations) {
                 foreach (DnsSecKey key in keys.Where(item => item.KeyTag == keyTag && item.Algorithm == algorithm)) {
                     if (LimitReached) {
                         return ZoneKeysResult.Bogus(LimitMessage);
@@ -377,9 +392,7 @@ namespace DnsClientX {
                 }
                 return new ZoneKeysResult(keySignature.Status, Array.Empty<DnsSecKey>(), keySignature.Message);
             }
-            return supportedCombination
-                ? ZoneKeysResult.Bogus($"No DNSKEY for {zone} matched the authenticated DS digest.")
-                : ZoneKeysResult.Indeterminate($"The authenticated DS RRset for {zone} uses no supported digest/key combination.");
+            return ZoneKeysResult.Bogus($"No DNSKEY for {zone} matched the authenticated DS digest.");
         }
 
         private static bool IsTrustAnchorStoreFailure(Exception exception) =>
@@ -454,6 +467,14 @@ namespace DnsClientX {
                 if (!authenticated) continue;
 
                 DnsResponse restricted = RestrictDenialResponse(response, candidate.Value, candidate.Key);
+                bool exceeded = DnsSecProof.ExceedsNsec3Iterations(restricted, out bool consistent);
+                if (!consistent) {
+                    bestFailure = DnsSecValidationResult.Bogus($"The NSEC3 records of {candidate.Key} use different hash parameters.");
+                    continue;
+                }
+                if (exceeded) {
+                    return DnsSecValidationResult.Insecure($"The NSEC3 records of {candidate.Key} use more than {DnsSecProof.MaxSupportedNsec3Iterations} hash iterations (RFC 9276).");
+                }
                 if (proves(restricted)) return DnsSecValidationResult.Secure(successMessage);
             }
 
@@ -565,6 +586,10 @@ namespace DnsClientX {
                     ZoneKeysResult result = await ValidateUnsignedDelegationAsync(current, response, cancellationToken).ConfigureAwait(false);
                     if (result.Status == DnsSecValidationStatus.Insecure) return DnsSecValidationResult.Insecure(result.Message);
                     if (result.Status == DnsSecValidationStatus.Bogus) return DnsSecValidationResult.Bogus(result.Message);
+                } else if (type != DnsRecordType.DS || current != DnsWireNameCodec.Canonical(name)) {
+                    // Nobody here can check a zone with only unknown algorithms, signed answer or not. Its DS records belong to the parent.
+                    ZoneKeysResult keys = await GetZoneKeysAsync(current, cancellationToken).ConfigureAwait(false);
+                    if (keys.Status == DnsSecValidationStatus.Insecure) return DnsSecValidationResult.Insecure(keys.Message);
                 }
                 current = DnsWireNameCodec.ParentName(current);
             }

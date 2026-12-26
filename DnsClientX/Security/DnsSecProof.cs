@@ -5,7 +5,33 @@ using System.Security.Cryptography;
 
 namespace DnsClientX {
     internal static partial class DnsSecProof {
-        private const ushort MaxSupportedNsec3Iterations = 500;
+        // RFC 9276 section 3.2: zones should use none, and every extra one makes each check more expensive (CVE-2023-50868).
+        internal const ushort MaxSupportedNsec3Iterations = 50;
+
+        /// <summary>
+        /// Whether hash iterations beyond the limit make a proof unusable. The caller has authenticated the records, so nobody
+        /// on the way can have raised the number. <paramref name="consistent"/> is false for records with different parameters,
+        /// which no zone sends in one answer (RFC 5155 section 8.2) and which would need a hash of every name for each of them.
+        /// </summary>
+        internal static bool ExceedsNsec3Iterations(DnsResponse response, out bool consistent) {
+            bool exceeded = false;
+            consistent = true;
+            byte[]? first = null;
+            foreach (DnsWireResourceRecord record in DnsSecWire.Records(response)) {
+                if (record.Type != DnsRecordType.NSEC3 || record.RdataLength < 5) continue;
+                byte[] message = response.WireMessage;
+                int offset = record.RdataOffset;
+                int saltLength = message[offset + 4];
+                // Other hash algorithms and unknown flags are ignored (RFC 5155 sections 8.1 and 8.2).
+                if (message[offset] != 1 || message[offset + 1] > 1 || record.RdataLength < 5 + saltLength) continue;
+                exceeded |= ((message[offset + 2] << 8) | message[offset + 3]) > MaxSupportedNsec3Iterations;
+                var parameters = new byte[3 + saltLength];
+                Buffer.BlockCopy(message, offset + 2, parameters, 0, parameters.Length);
+                first ??= parameters;
+                consistent &= first.SequenceEqual(parameters);
+            }
+            return exceeded;
+        }
 
         internal static bool ProvesUnsignedDelegation(DnsResponse response, string name) =>
             ProvesUnsignedDelegation(response, name, out _);
@@ -70,11 +96,39 @@ namespace DnsClientX {
                     && (type == DnsRecordType.DS ? !types.Contains((ushort)DnsRecordType.SOA) : !IsDelegation(types))) return true;
             }
 
+            var nsecs = ReadNsecs(response);
+            if (nsecs.Count > 0 && FindClosestEncloser(nsecs, canonicalName) is { } closest) {
+                // A name that exists only because of the names below it has no records at all (RFC 4592 section 2.2.2).
+                if (closest == canonicalName) {
+                    return nsecs.Any(item => Covers(item.Owner, item.Next, canonicalName)
+                        && DnsSecValidationEngine.IsNameWithinZone(item.Next, canonicalName));
+                }
+                // Otherwise the wildcard applies, and it has no such record either (RFC 4035 section 3.1.3.4).
+                string wildcard = WildcardOf(closest);
+                return nsecs.Any(item => Covers(item.Owner, item.Next, NextCloserName(canonicalName, closest)))
+                    && nsecs.Any(item => item.Owner == wildcard && LacksType(item.Types, type));
+            }
+
             return ProvesNsec3NoData(response, canonicalName, type, out optOut);
         }
 
-        internal static bool ProvesNameError(DnsResponse response, string name) {
+        internal static bool ProvesNameError(DnsResponse response, string name) => ProvesNameError(response, name, out _);
+
+        internal static bool ProvesNameError(DnsResponse response, string name, out bool optOut) {
+            optOut = false;
             string canonicalName = DnsWireNameCodec.Canonical(name);
+            var nsecs = ReadNsecs(response);
+            if (nsecs.Count == 0) return ProvesNsec3NameError(response, canonicalName, out optOut);
+            if (FindClosestEncloser(nsecs, canonicalName) is not { } closest || closest == canonicalName) {
+                return false;
+            }
+            string wildcard = WildcardOf(closest);
+            return !Exists(nsecs, wildcard) &&
+                   nsecs.Any(item => Covers(item.Owner, item.Next, NextCloserName(canonicalName, closest))) &&
+                   nsecs.Any(item => Covers(item.Owner, item.Next, wildcard));
+        }
+
+        private static List<(string Owner, string Next, HashSet<ushort> Types)> ReadNsecs(DnsResponse response) {
             var nsecs = new List<(string Owner, string Next, HashSet<ushort> Types)>();
             foreach (DnsWireResourceRecord record in DnsSecWire.Records(response)) {
                 if (record.Type == DnsRecordType.NSEC &&
@@ -82,27 +136,29 @@ namespace DnsClientX {
                     nsecs.Add((DnsWireNameCodec.Canonical(record.Name), next, types));
                 }
             }
-            if (nsecs.Count == 0) return ProvesNsec3NameError(response, canonicalName);
-
-            // A delegation or DNAME above the name means that this zone cannot deny it.
-            if (nsecs.Any(item => (IsDelegation(item.Types) || item.Types.Contains((ushort)DnsRecordType.DNAME))
-                && DnsSecValidationEngine.IsNameWithinZone(canonicalName, item.Owner))) {
-                return false;
-            }
-            // A record at or below a name proves that the name exists, if only as an empty non-terminal
-            // (RFC 4592 section 2.2.2, RFC 8020). The nearest such ancestor is the closest encloser.
-            bool Exists(string candidate) => nsecs.Any(item => DnsSecValidationEngine.IsNameWithinZone(item.Owner, candidate)
-                || DnsSecValidationEngine.IsNameWithinZone(item.Next, candidate));
-            string? closestEncloser = Ancestors(canonicalName).FirstOrDefault(Exists);
-            if (closestEncloser == null || closestEncloser == canonicalName) {
-                return false;
-            }
-            string nextCloser = NextCloserName(canonicalName, closestEncloser);
-            string wildcard = closestEncloser == "." ? "*." : "*." + closestEncloser;
-            return !Exists(wildcard) &&
-                   nsecs.Any(item => Covers(item.Owner, item.Next, nextCloser)) &&
-                   nsecs.Any(item => Covers(item.Owner, item.Next, wildcard));
+            return nsecs;
         }
+
+        /// <summary>
+        /// A record at or below a name proves that the name exists, if only as an empty non-terminal
+        /// (RFC 4592 section 2.2.2, RFC 8020).
+        /// </summary>
+        private static bool Exists(List<(string Owner, string Next, HashSet<ushort> Types)> nsecs, string name) =>
+            nsecs.Any(item => DnsSecValidationEngine.IsNameWithinZone(item.Owner, name)
+                || DnsSecValidationEngine.IsNameWithinZone(item.Next, name));
+
+        /// <summary>The nearest name at or above <paramref name="name"/> that exists, or null when this zone cannot tell.</summary>
+        private static string? FindClosestEncloser(List<(string Owner, string Next, HashSet<ushort> Types)> nsecs, string name) =>
+            // A delegation or DNAME above the name means that this zone cannot deny it.
+            nsecs.Any(item => (IsDelegation(item.Types) || item.Types.Contains((ushort)DnsRecordType.DNAME))
+                && DnsSecValidationEngine.IsNameWithinZone(name, item.Owner))
+                ? null
+                : Ancestors(name).FirstOrDefault(ancestor => Exists(nsecs, ancestor));
+
+        private static string WildcardOf(string closest) => closest == "." ? "*." : "*." + closest;
+
+        private static bool LacksType(HashSet<ushort> types, DnsRecordType type) =>
+            !types.Contains((ushort)type) && !types.Contains((ushort)DnsRecordType.CNAME) && !IsDelegation(types);
 
         private static bool ProvesNsec3NoData(DnsResponse response, string name, DnsRecordType type, out bool optOut) {
             optOut = false;
@@ -114,42 +170,57 @@ namespace DnsClientX {
                     !value.Types.Contains((ushort)type) && !value.Types.Contains((ushort)DnsRecordType.CNAME)
                     && (type == DnsRecordType.DS ? !value.Types.Contains((ushort)DnsRecordType.SOA) : !IsDelegation(value.Types))) return true;
             }
-            if (type == DnsRecordType.DS) return ProvesUnsignedDelegation(response, name, out optOut);
-            return false;
+            if (type == DnsRecordType.DS && ProvesUnsignedDelegation(response, name, out optOut)) return true;
+            // RFC 5155 section 8.7: the name does not exist, and the wildcard that applies has no such record.
+            if (!FindNsec3ClosestEncloser(response, name, out List<(string OwnerHash, Nsec3Value Value)> values, out string closest, out optOut)) return false;
+            string wildcard = Hash(WildcardOf(closest), values[0].Value);
+            return values.Any(item => string.Equals(item.OwnerHash, wildcard, StringComparison.OrdinalIgnoreCase) && LacksType(item.Value.Types, type));
         }
 
-        private static bool ProvesNsec3NameError(DnsResponse response, string name) {
-            var values = new List<(string OwnerHash, string Zone, Nsec3Value Value)>();
+        private static bool ProvesNsec3NameError(DnsResponse response, string name, out bool optOut) =>
+            FindNsec3ClosestEncloser(response, name, out List<(string OwnerHash, Nsec3Value Value)> values, out string closest, out optOut)
+            && Covering(values, WildcardOf(closest)).Length > 0;
+
+        /// <summary>
+        /// Proves the nearest existing name above <paramref name="name"/> and that nothing exists in between (RFC 5155 section 8.3).
+        /// With <paramref name="optOut"/> an unsigned delegation may exist there, so the proof is not Secure (section 9.2).
+        /// </summary>
+        private static bool FindNsec3ClosestEncloser(DnsResponse response, string name,
+            out List<(string OwnerHash, Nsec3Value Value)> values, out string closest, out bool optOut) {
+            values = new List<(string OwnerHash, Nsec3Value Value)>();
+            closest = string.Empty;
+            optOut = false;
             foreach (DnsWireResourceRecord record in DnsSecWire.Records(response)) {
-                if (record.Type != DnsRecordType.NSEC3 || !TryReadNsec3(response.WireMessage, record, out Nsec3Value value)) continue;
-                string canonicalOwner = DnsWireNameCodec.Canonical(record.Name);
-                int dot = canonicalOwner.IndexOf('.');
-                if (dot <= 0) continue;
-                values.Add((canonicalOwner.Substring(0, dot), Nsec3Zone(canonicalOwner), value));
+                if (record.Type == DnsRecordType.NSEC3 && TryReadNsec3(response.WireMessage, record, out Nsec3Value value)) {
+                    values.Add((FirstLabel(record.Name), value));
+                }
             }
             if (values.Count == 0) return false;
             Nsec3Value parameters = values[0].Value;
-            if (values.Any(v => v.Value.HashAlgorithm != parameters.HashAlgorithm || v.Value.Iterations != parameters.Iterations ||
-                                !v.Value.Salt.SequenceEqual(parameters.Salt) || v.Value.OptOut)) return false;
+            if (values.Any(item => item.Value.Iterations != parameters.Iterations || !item.Value.Salt.SequenceEqual(parameters.Salt))) return false;
 
-            string? closest = null;
             foreach (string candidate in Ancestors(name)) {
-                string hash = ToBase32Hex(HashName(candidate, parameters.Iterations, parameters.Salt));
-                (string OwnerHash, string Zone, Nsec3Value Value) exact = values.FirstOrDefault(v =>
-                    string.Equals(v.OwnerHash, hash, StringComparison.OrdinalIgnoreCase));
-                if (exact.OwnerHash == null) continue;
-                if (IsDelegation(exact.Value.Types) || exact.Value.Types.Contains((ushort)DnsRecordType.DNAME)) return false;
+                string hash = Hash(candidate, parameters);
+                var exact = values.Where(item => string.Equals(item.OwnerHash, hash, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (exact.Length == 0) continue;
+                // The name itself exists, or a delegation or DNAME means that this zone cannot deny it.
+                if (candidate == name || exact.Any(item => IsDelegation(item.Value.Types)
+                    || item.Value.Types.Contains((ushort)DnsRecordType.DNAME))) return false;
                 closest = candidate;
                 break;
             }
-            if (closest == null) return false;
-            string nextCloser = NextCloserName(name, closest);
-            string wildcard = closest == "." ? "*." : "*." + closest;
-            string nextHash = ToBase32Hex(HashName(nextCloser, parameters.Iterations, parameters.Salt));
-            string wildcardHash = ToBase32Hex(HashName(wildcard, parameters.Iterations, parameters.Salt));
-            return values.Any(v => CoversHash(v.OwnerHash, ToBase32Hex(v.Value.NextHash), nextHash)) &&
-                   values.Any(v => CoversHash(v.OwnerHash, ToBase32Hex(v.Value.NextHash), wildcardHash));
+            if (closest.Length == 0) return false;
+            Nsec3Value[] covers = Covering(values, NextCloserName(name, closest));
+            optOut = covers.Length > 0 && covers.All(item => item.OptOut);
+            return covers.Length > 0;
         }
+
+        private static Nsec3Value[] Covering(List<(string OwnerHash, Nsec3Value Value)> values, string name) {
+            string hash = Hash(name, values[0].Value);
+            return values.Where(item => CoversHash(item.OwnerHash, ToBase32Hex(item.Value.NextHash), hash)).Select(item => item.Value).ToArray();
+        }
+
+        private static string Hash(string name, Nsec3Value parameters) => ToBase32Hex(HashName(name, parameters.Iterations, parameters.Salt));
 
         internal static string Nsec3Zone(string canonicalOwner) {
             string suffix = canonicalOwner.Substring(canonicalOwner.IndexOf('.') + 1);
@@ -229,7 +300,8 @@ namespace DnsClientX {
                 byte[] nextHash = reader.ReadBytes(reader.ReadByte());
                 var types = new HashSet<ushort>();
                 ReadBitmap(reader, types);
-                if (hashAlgorithm != 1 || iterations > MaxSupportedNsec3Iterations || nextHash.Length == 0) return false;
+                // Records with unknown flags are ignored (RFC 5155 section 8.2).
+                if (hashAlgorithm != 1 || flags > 1 || iterations > MaxSupportedNsec3Iterations || nextHash.Length == 0) return false;
                 value = new Nsec3Value(hashAlgorithm, (flags & 1) != 0, iterations, salt, nextHash, types);
                 return true;
             } catch (DnsClientException) {

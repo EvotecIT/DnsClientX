@@ -48,6 +48,9 @@ namespace DnsClientX {
             return extension?.SupportsAlgorithm((DnsKeyAlgorithm)algorithm) == true;
         }
 
+        /// <summary>Whether another .NET version or a signature verifier can check the algorithm: ECDSA, Ed25519 and Ed448.</summary>
+        internal static bool IsOptionalAlgorithm(byte algorithm) => algorithm >= 13 && algorithm <= 16;
+
         internal static bool Verify(DnsSecKey key, byte[] data, byte[] signature,
             IDnsSecSignatureVerifier? extension = null) {
             try {
