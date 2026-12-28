@@ -68,8 +68,7 @@ namespace DnsClientX {
         [JsonIgnore]
         public bool ServedFromCache => ResponseSource is DnsResponseSource.Cache or DnsResponseSource.StaleCache;
 
-        /// <summary>An expired answer to use instead when every attempt fails.</summary>
-        internal DnsResponse? StaleReplacement { get; set; }
+        /// <summary>Where an expired answer may be found when every attempt fails.</summary>
         internal string? StaleCacheKey { get; set; }
 
         /// <summary>

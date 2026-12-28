@@ -135,7 +135,6 @@ namespace DnsClientX {
             }
             response = entry.Response.Clone();
             response.ResponseSource = DnsResponseSource.StaleCache;
-            response.StaleCacheKey = key;
             response.TransportElapsed = null;
             SetStaleTtl(response.Answers);
             SetStaleTtl(response.Authorities);

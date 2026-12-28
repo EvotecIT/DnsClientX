@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -54,7 +55,7 @@ namespace DnsClientX {
             try {
                 _lastAuditEntryContext.Value = null;
                 DnsResponse response;
-                DnsResponse? stale = null;
+                string? staleKey = null;
 
                 if (retryOnTransient) {
                     try {
@@ -70,11 +71,11 @@ namespace DnsClientX {
                                 try {
                                     DnsResponse attempt = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
                                     usedHost = attempt.ServerAddress;
-                                    stale ??= attempt.StaleReplacement;
+                                    staleKey ??= attempt.StaleCacheKey;
                                     return attempt;
                                 } catch (DnsClientException ex) {
                                     usedHost = ex.Response?.ServerAddress;
-                                    stale ??= ex.Response?.StaleReplacement;
+                                    staleKey ??= ex.Response?.StaleCacheKey;
                                     throw;
                                 }
                             },
@@ -90,16 +91,16 @@ namespace DnsClientX {
                 } else {
                     try {
                         response = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
-                    } catch (DnsClientException ex) when (ex.Response?.StaleReplacement != null) {
-                        response = ex.Response;
+                    } catch (DnsClientException ex) when (ex.Response?.StaleCacheKey != null
+                        && TryUseStale(ex.Response, ex.Response.StaleCacheKey, name, out DnsResponse? stale)) {
+                        response = stale;
                     }
-                    stale = response.StaleReplacement;
+                    staleKey = response.StaleCacheKey;
                 }
 
-                if (stale != null && IsUnreachable(response)) {
-                    response = stale;
-                    _cache.MarkUnreachable(stale.StaleCacheKey!);
-                    PreserveOriginalQuestionName(response, name);
+                // Looked up only now, because the answer can become too old during the attempts.
+                if (TryUseStale(response, staleKey, name, out DnsResponse? expired)) {
+                    response = expired;
                 }
                 telemetry?.Complete(response);
                 return response;
@@ -121,11 +122,21 @@ namespace DnsClientX {
                 && response.ExtendedDnsErrorInfo.Any(error => error.Code is 22 or 23);
         }
 
-        private void AttachStaleReplacement(DnsResponse response, string cacheKey) {
-            if (MaxStaleAge > TimeSpan.Zero && IsUnreachable(response)
-                && _cache.TryGetStale(cacheKey, MaxStaleAge, lookupFailed: true, out DnsResponse? stale)) {
-                response.StaleReplacement = stale;
+        private void OfferStale(DnsResponse response, string cacheKey) {
+            if (MaxStaleAge > TimeSpan.Zero && IsUnreachable(response)) {
+                response.StaleCacheKey = cacheKey;
             }
+        }
+
+        private bool TryUseStale(DnsResponse response, string? cacheKey, string name, [NotNullWhen(true)] out DnsResponse? stale) {
+            stale = null;
+            if (cacheKey == null || !IsUnreachable(response)
+                || !_cache.TryGetStale(cacheKey, MaxStaleAge, lookupFailed: true, out stale)) {
+                return false;
+            }
+            _cache.MarkUnreachable(cacheKey);
+            PreserveOriginalQuestionName(stale, name);
+            return true;
         }
 
         /// <summary>Looks a cached name up again without keeping the caller waiting. A failure leaves the cached answer as it is.</summary>
@@ -241,11 +252,11 @@ namespace DnsClientX {
                                 token, dnsSecMaterialQuery, queryConfiguration, bypassSingleFlight: true,
                                 suppressAudit: true, certificatePolicy: ignoreCertificateErrors), cancellationToken).ConfigureAwait(false);
                     } catch (DnsClientException exception) when (exception.Response != null) {
-                        AttachStaleReplacement(exception.Response, cacheKey);
+                        OfferStale(exception.Response, cacheKey);
                         throw;
                     }
                     DnsResponse result = shared.Clone();
-                    AttachStaleReplacement(result, cacheKey);
+                    OfferStale(result, cacheKey);
                     if (!ownsFlight) result.ResponseSource = DnsResponseSource.CoalescedNetwork;
                     FinalizeAuditEntry(auditEntry, result, stopwatch,
                         result.Status != DnsResponseCode.NoError || !string.IsNullOrEmpty(result.Error)

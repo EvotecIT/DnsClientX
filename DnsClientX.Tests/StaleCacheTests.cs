@@ -112,6 +112,23 @@ public class StaleCacheTests {
         Assert.Throws<ArgumentOutOfRangeException>(() => client.MaxStaleAge = TimeSpan.FromSeconds(-1));
     }
 
+    /// <summary>An answer that becomes too old during the attempts is not used.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnswerCanBecomeTooOldDuringTheAttempts(bool retry) {
+        using var server = new Server();
+        using var client = CreateClient(server, staleAge: TimeSpan.FromMilliseconds(retry ? 1500 : 500));
+        string name = NewName();
+        await client.Resolve(name);
+        await Task.Delay(1100);
+        server.Mode = Silent;
+
+        DnsResponse response = await client.Resolve(name, retryOnTransient: retry, maxRetries: 2, retryDelayMs: 1);
+
+        Assert.Equal(DnsQueryErrorCode.Timeout, response.ErrorCode);
+    }
+
     /// <summary>An answer in frequent use is refreshed before it expires, with one query and without a slow caller.</summary>
     [Fact]
     public async Task UsedAnswerIsRefreshedBeforeItExpires() {
