@@ -152,8 +152,10 @@ namespace DnsClientX {
             try {
                 await SendAsync(query).ConfigureAwait(false);
                 Task expired = Task.Delay(Timeout.Infinite, cts.Token);
-                // UDP loses packets. The same query is sent once more halfway, while a late first reply still counts.
-                Task? resend = timeoutMilliseconds >= MinimumTimeoutForResend ? Task.Delay(timeoutMilliseconds / 2, cts.Token) : null;
+                // UDP loses packets. The query is sent once more halfway, while a late first reply still counts. A short
+                // timeout leaves no room for a plain repetition, but a different query may be the only one that is answered.
+                bool resends = timeoutMilliseconds >= MinimumTimeoutForResend || !ReferenceEquals(query, repeatedQuery);
+                Task? resend = resends ? Task.Delay(timeoutMilliseconds / 2, cts.Token) : null;
                 Task? settled = null;
                 receive = ReceiveAsync();
                 while (!cts.IsCancellationRequested) {

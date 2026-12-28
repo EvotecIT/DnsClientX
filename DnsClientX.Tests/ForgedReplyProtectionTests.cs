@@ -124,12 +124,14 @@ public class ForgedReplyProtectionTests {
     }
 
     /// <summary>When queries with EDNS disappear, the repeated query has none. After two of them, cookies are left out.</summary>
-    [Fact]
-    public async Task ServerThatDropsEdnsStillAnswers() {
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(600)]
+    public async Task ServerThatDropsEdnsStillAnswers(int timeout) {
         using var server = new Server((query, send) => {
             if (!HasOpt(query)) send(Reply(query));
         });
-        for (int lookup = 0; lookup < 3; lookup++) await AssertGenuine(server, timeout: 1000);
+        for (int lookup = 0; lookup < 3; lookup++) await AssertGenuine(server, timeout);
         Assert.Equal(new[] { true, false, true, false, false }, server.Received.Select(HasOpt));
     }
 

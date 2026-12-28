@@ -117,7 +117,8 @@ public sealed class DnsWorkflowServer : IDisposable {
         while (offset < packet.Length) {
             int length = packet[offset++];
             if (length == 0) {
-                name = string.Join(".", parts);
+                // Names are case-insensitive, and queries arrive in random case.
+                name = string.Join(".", parts).ToLowerInvariant();
                 return true;
             }
             if (length > 63 || length > packet.Length - offset) {
