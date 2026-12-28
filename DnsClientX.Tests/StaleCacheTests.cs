@@ -184,12 +184,17 @@ public class StaleCacheTests {
 
     /// <summary>An HTTPS lookup that cannot connect also gives the expired answer.</summary>
     [Theory]
-    [InlineData(false, DnsRequestFormat.DnsOverHttps)]
-    [InlineData(true, DnsRequestFormat.DnsOverHttps)]
-    [InlineData(false, DnsRequestFormat.DnsOverHttpsPOST)]
-    [InlineData(true, DnsRequestFormat.DnsOverHttpsWirePost)]
-    public async Task ExpiredAnswerIsUsedWhenHttpsCannotConnect(bool retry, DnsRequestFormat format) {
-        using var handler = new FailingAfterFirstHandler();
+    [InlineData(false, DnsRequestFormat.DnsOverHttps, false)]
+    [InlineData(true, DnsRequestFormat.DnsOverHttps, false)]
+    [InlineData(true, DnsRequestFormat.DnsOverHttps, true)]
+    [InlineData(false, DnsRequestFormat.DnsOverHttpsPOST, false)]
+    [InlineData(true, DnsRequestFormat.DnsOverHttpsWirePost, false)]
+    [InlineData(true, DnsRequestFormat.DnsOverHttpsWirePost, true)]
+    public async Task ExpiredAnswerIsUsedWhenHttpsCannotConnect(bool retry, DnsRequestFormat format, bool frameworkError) {
+        // .NET Framework reports a refused connection as a WebException.
+        using var handler = new FailingAfterFirstHandler(frameworkError
+            ? new WebException("Unable to connect.", WebExceptionStatus.ConnectFailure)
+            : new SocketException((int)SocketError.ConnectionRefused));
         using var http = new HttpClient(handler) { BaseAddress = new Uri("https://resolver.example/dns-query") };
         using var client = new ClientX(new Configuration("https://resolver.example/dns-query", format),
             enableCache: true) { MaxStaleAge = TimeSpan.FromHours(1) };
@@ -252,10 +257,14 @@ public class StaleCacheTests {
     }
 
     private sealed class FailingAfterFirstHandler : HttpMessageHandler {
+        private readonly Exception _cause;
+
+        internal FailingAfterFirstHandler(Exception cause) => _cause = cause;
+
         internal int Requests { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-            if (++Requests > 1) throw new HttpRequestException("Connection refused.", new SocketException((int)SocketError.ConnectionRefused));
+            if (++Requests > 1) throw new HttpRequestException("Connection refused.", _cause);
             byte[] query;
             if (request.Content != null) {
                 query = await request.Content.ReadAsByteArrayAsync();
