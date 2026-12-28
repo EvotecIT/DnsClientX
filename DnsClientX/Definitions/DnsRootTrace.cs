@@ -25,7 +25,7 @@ public enum DnsRootTraceOutcome {
     NoRecords,
     /// <summary>The name does not exist.</summary>
     NameDoesNotExist,
-    /// <summary>The name is an alias, which is traced from the root as well.</summary>
+    /// <summary>The name is an alias, whose target is looked up next, from the closest zone already found.</summary>
     Alias,
     /// <summary>Other servers are responsible for a zone closer to the name.</summary>
     Referral,

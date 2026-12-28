@@ -207,7 +207,6 @@ namespace DnsClientX {
                 response = await ResolveIteratively(
                     normalizedName,
                     type,
-                    rootServers,
                     state,
                     limited.Token).ConfigureAwait(false);
             } catch (RootWorkLimitException exception) {
@@ -230,12 +229,11 @@ namespace DnsClientX {
                         requestDnsSec: true,
                         enableQNameMinimization,
                         compactAnswersOk,
-                        dnsSecLimit) { Trace = trace, Purpose = DnsRootTracePurpose.DnsSec };
+                        dnsSecLimit) { Trace = trace, Purpose = DnsRootTracePurpose.DnsSec, Delegations = state.Delegations };
                     try {
                         DnsResponse material = await ResolveIteratively(
                             NormalizeIterativeName(materialName),
                             materialType,
-                            rootServers,
                             materialState,
                             limited.Token).ConfigureAwait(false);
                         dnsSecLimitReached |= material.ResolutionLimitReached;
@@ -306,7 +304,6 @@ namespace DnsClientX {
         private async Task<DnsResponse> ResolveIteratively(
             string name,
             DnsRecordType type,
-            IReadOnlyList<string> startingServers,
             RootResolutionState state,
             CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
@@ -315,9 +312,15 @@ namespace DnsClientX {
             }
 
             try {
-                IReadOnlyList<string> currentServers = startingServers;
-                string currentBailiwick = ".";
-                string currentZone = ".";
+                (string currentZone, IReadOnlyList<string> currentServers) = state.FindClosestDelegation(name, type);
+                string currentBailiwick = currentZone;
+                // Set until a referral is followed, because the root leads to the servers of any later zone again.
+                string? rememberedZone = currentZone == "." ? null : currentZone;
+                string? failedZone = null;
+                IReadOnlyList<string> failedServers = Array.Empty<string>();
+                DnsResponse? failedResponse = null;
+                // A server can also refer to a zone that it is not responsible for. Nothing learned after that is remembered.
+                bool insideDelegation = true;
                 DnsResponse? lastResponse = null;
                 bool rejectedNonAuthoritativeTerminal = false;
                 bool lookupsLimited = false;
@@ -377,13 +380,16 @@ namespace DnsClientX {
 
                         bool hasRequestedAnswer = HasRequestedAnswer(response, name, type);
                         string? aliasTarget = FindAliasTarget(response, name);
-                        if (response.IsAuthoritativeAnswer && hasRequestedAnswer) {
+                        // An error of a remembered server is not final, because the next one or the root can still lead to an answer.
+                        bool isFinalReply = response.IsAuthoritativeAnswer
+                            && (rememberedZone == null || response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain));
+                        if (isFinalReply && hasRequestedAnswer) {
                             if (step != null) step.Outcome = DnsRootTraceOutcome.Answer;
                             state.ValidationSegments.Add(new RootDnsSecSegment(response, name, type, aliasOnly: false));
                             return response;
                         }
 
-                        if (response.IsAuthoritativeAnswer && aliasTarget != null) {
+                        if (isFinalReply && aliasTarget != null) {
                             if (step != null) {
                                 step.Outcome = DnsRootTraceOutcome.Alias;
                                 step.AliasTarget = aliasTarget;
@@ -393,7 +399,6 @@ namespace DnsClientX {
                             DnsResponse aliasResponse = await ResolveIteratively(
                                 aliasTarget,
                                 type,
-                                state.RootServers,
                                 state,
                                 cancellationToken).ConfigureAwait(false);
                             if (!aliasResponse.IsAuthoritativeAnswer
@@ -405,7 +410,7 @@ namespace DnsClientX {
                             return MergeAliasResponse(response, aliasResponse);
                         }
 
-                        if (response.IsAuthoritativeAnswer) {
+                        if (isFinalReply) {
                             if (step != null && response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain)) {
                                 step.Outcome = response.Status == DnsResponseCode.NoError
                                     ? DnsRootTraceOutcome.NoRecords : DnsRootTraceOutcome.NameDoesNotExist;
@@ -414,10 +419,11 @@ namespace DnsClientX {
                             return response;
                         }
 
-                        if (hasRequestedAnswer
-                            || aliasTarget != null
-                            || response.Status == DnsResponseCode.NXDomain
-                            || HasNegativeSoa(response)) {
+                        if (!response.IsAuthoritativeAnswer
+                            && (hasRequestedAnswer
+                                || aliasTarget != null
+                                || response.Status == DnsResponseCode.NXDomain
+                                || HasNegativeSoa(response))) {
                             rejectedNonAuthoritativeTerminal = true;
                         }
 
@@ -437,10 +443,33 @@ namespace DnsClientX {
                         referralWithMoreServers = null;
                         lookupsLimited |= limited;
                         string[] moreServers = allServers.Except(currentServers, StringComparer.OrdinalIgnoreCase).ToArray();
+                        if (failedZone != null && failedZone.Equals(currentZone, StringComparison.OrdinalIgnoreCase)) {
+                            moreServers = moreServers.Except(failedServers, StringComparer.OrdinalIgnoreCase).ToArray();
+                        }
                         if (moreServers.Length > 0) {
+                            if (insideDelegation && !lookupsLimited) {
+                                // The servers that just failed come last, because they may only have failed for this name.
+                                state.Delegations[currentZone] = moreServers.Union(allServers, StringComparer.OrdinalIgnoreCase).ToArray();
+                            }
                             currentServers = moreServers;
                             continue;
                         }
+                    }
+
+                    if (referral == null && rememberedZone != null) {
+                        // All remembered servers failed. The root can lead to servers that were passed over before.
+                        failedZone = rememberedZone;
+                        failedServers = currentServers;
+                        // A rejected reply is not kept, so it can't become the result when the root leads to the same servers.
+                        failedResponse = rejectedNonAuthoritativeTerminal
+                            ? CreateRootFailure(name, type, "Iterative resolution rejected a non-authoritative terminal response.")
+                            : lastResponse;
+                        rejectedNonAuthoritativeTerminal = false;
+                        rememberedZone = null;
+                        currentServers = state.RootServers;
+                        currentBailiwick = ".";
+                        currentZone = ".";
+                        continue;
                     }
 
                     if (referral == null) {
@@ -452,6 +481,7 @@ namespace DnsClientX {
                     }
 
                     state.Hops++;
+                    rememberedZone = null;
                     if (step != null) {
                         step.Outcome = DnsRootTraceOutcome.Referral;
                         step.ReferralZone = referral.Zone;
@@ -477,7 +507,18 @@ namespace DnsClientX {
                         referral.Response.ResolutionLimitReached |= lookupsLimited;
                         return referral.Response;
                     }
+                    insideDelegation &= IsStrictSubdomain(referral.Zone, referral.RespondingZone);
+                    if (insideDelegation && !nextLimited) {
+                        state.Delegations[referral.Zone] = nextServers;
+                    }
                     currentServers = nextServers;
+                    if (failedZone != null && failedZone.Equals(referral.Zone, StringComparison.OrdinalIgnoreCase)) {
+                        // These servers already failed for this name, so only others are asked.
+                        currentServers = nextServers.Except(failedServers, StringComparer.OrdinalIgnoreCase).ToArray();
+                        if (currentServers.Count == 0) {
+                            lastResponse = failedResponse;
+                        }
+                    }
                     currentBailiwick = referral.Zone;
                     currentZone = referral.Zone;
                 }
@@ -553,7 +594,6 @@ namespace DnsClientX {
                         DnsResponse addressResponse = await ResolveIteratively(
                             nameServer,
                             addressType,
-                            state.RootServers,
                             addressState,
                             cancellationToken).ConfigureAwait(false);
                         lookupLimited |= addressResponse.ResolutionLimitReached;
@@ -881,6 +921,10 @@ namespace DnsClientX {
             internal HashSet<string> VisitedReferrals { get; } = new(StringComparer.OrdinalIgnoreCase);
             internal Dictionary<string, string[]> NameServerAddressCache { get; }
             internal HashSet<string> ActiveNameServerLookups { get; }
+            /// <summary>
+            /// The server addresses of each zone found so far, shared by every query of one lookup and never with another lookup.
+            /// </summary>
+            internal Dictionary<string, string[]> Delegations { get; set; } = new(StringComparer.OrdinalIgnoreCase);
             internal List<RootDnsSecSegment> ValidationSegments { get; } = new();
 
             internal RootResolutionState CreateAddressLookupState() {
@@ -896,8 +940,26 @@ namespace DnsClientX {
                     ActiveNameServerLookups) {
                     NameServerLookupDepth = NameServerLookupDepth + 1,
                     Trace = Trace,
-                    Purpose = DnsRootTracePurpose.NameServerAddress
+                    Purpose = DnsRootTracePurpose.NameServerAddress,
+                    Delegations = Delegations
                 };
+            }
+
+            /// <summary>Finds the closest known zone that can answer for the name, or the root.</summary>
+            internal (string Zone, string[] Servers) FindClosestDelegation(string name, DnsRecordType type) {
+                string zone = ".";
+                string[] servers = RootServers;
+                foreach (KeyValuePair<string, string[]> delegation in Delegations) {
+                    // The parent has the DS records of a zone, so its own servers cannot answer for them.
+                    bool encloses = type == DnsRecordType.DS
+                        ? IsStrictSubdomain(name, delegation.Key)
+                        : IsSubdomainOrEqual(name, delegation.Key);
+                    if (encloses && (zone == "." || IsStrictSubdomain(delegation.Key, zone))) {
+                        zone = delegation.Key;
+                        servers = delegation.Value;
+                    }
+                }
+                return (zone, servers);
             }
 
             // Added before the query is sent, so a trace that runs out of time also shows its last server.
