@@ -27,7 +27,7 @@
 
 ### Security
 
-- Every UDP query opens its own socket with a random source port, unless `LocalEndPoint` sets a fixed port. Windows gives new sockets consecutive ports, so the client asks it for random ones where that is supported. Before, sequential lookups shared one port, which made forged replies easier.
+- Every UDP query opens its own socket, and the operating system picks the source port unless `LocalEndPoint` sets a fixed one. Windows picks consecutive ports by default, so the client asks it for random ones. A Windows version without that option keeps consecutive ports. Before, sequential lookups shared one port, which made forged replies easier.
 - Resolving from the root servers stops after 200 queries, 800 more for DNSSEC validation, or 15 times the timeout (30 seconds by default). Resends and the TCP fallback of a query are not counted separately. At most five name servers without addresses are looked up per referral, three with an address are enough, and such lookups nest at most five deep (CVE-2020-12662).
 
 ### Changed behavior
