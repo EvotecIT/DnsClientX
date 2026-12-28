@@ -116,6 +116,19 @@ public class ResponseFidelityTests {
         Assert.True(result.Status is DnsSecValidationStatus.Bogus or DnsSecValidationStatus.Indeterminate, result.Message);
     }
 
+    /// <summary>Denial records over the hash-iteration limit prove nothing, so they do not replace the failure.</summary>
+    [Fact]
+    public async Task TooManyHashIterationsDoNotReplaceTheVerdict() {
+        using var fixture = new DnsSecSignedFixture();
+        var engine = new DnsSecValidationEngine((name, type, token) =>
+            type == DnsRecordType.DS && DnsWireNameCodec.Canonical(name).EndsWith("unsigned.", StringComparison.Ordinal)
+                ? Task.FromResult(fixture.RootNsec3OverIterationLimit("unsigned"))
+                : fixture.LookupAsync(name, type, token), fixture.Now, fixture.AnchorPath);
+        DnsSecValidationResult result = await engine.ValidateAsync(
+            fixture.WildcardAlias("host.unsigned", DnsResponseCode.NoError), "www.example.com", DnsRecordType.A, default);
+        Assert.True(result.Status is DnsSecValidationStatus.Bogus or DnsSecValidationStatus.Indeterminate, result.Message);
+    }
+
     /// <summary>A failed lookup for that proof keeps the verdict, and only the caller's cancellation is thrown.</summary>
     [Theory]
     [InlineData(false)]

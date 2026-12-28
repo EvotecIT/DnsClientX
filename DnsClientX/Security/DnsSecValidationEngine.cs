@@ -156,7 +156,7 @@ namespace DnsClientX {
                         // These lookups can only improve the verdict, so a failed one leaves it as it is.
                         return denial;
                     }
-                    if (unsigned.Status != DnsSecValidationStatus.Insecure) {
+                    if (unsigned.Status != DnsSecValidationStatus.Insecure || unsigned.OverIterationLimit) {
                         return denial;
                     }
                     denial = unsigned;
@@ -187,7 +187,7 @@ namespace DnsClientX {
                 if (!IsPermittedByZoneTrustBoundary(rrset.Name, rrset.Type, signer.Key)) continue;
                 ZoneKeysResult keys = await GetZoneKeysAsync(signer.Key, cancellationToken).ConfigureAwait(false);
                 if (keys.Status != DnsSecValidationStatus.Secure) {
-                    unsupported = new DnsSecValidationResult(keys.Status, keys.Message);
+                    unsupported = new DnsSecValidationResult(keys.Status, keys.Message, keys.OverIterationLimit);
                     continue;
                 }
                 foreach (DnsSecSignature signature in signer) {
@@ -350,7 +350,7 @@ namespace DnsClientX {
                 if (!IsPermittedByZoneTrustBoundary(zone, DnsRecordType.DS, signer.Key)) continue;
                 ZoneKeysResult parent = await GetZoneKeysAsync(signer.Key, cancellationToken).ConfigureAwait(false);
                 if (parent.Status != DnsSecValidationStatus.Secure) {
-                    dsSignature = new DnsSecValidationResult(parent.Status, parent.Message);
+                    dsSignature = new DnsSecValidationResult(parent.Status, parent.Message, parent.OverIterationLimit);
                     continue;
                 }
                 dsSignature = VerifyRrset(dsResponse,
@@ -358,7 +358,7 @@ namespace DnsClientX {
                     signer.Where(signature => !IsWildcardExpansion(signature)), parent.Keys);
                 if (dsSignature.Status == DnsSecValidationStatus.Secure) break;
             }
-            if (dsSignature.Status != DnsSecValidationStatus.Secure) return new ZoneKeysResult(dsSignature.Status, Array.Empty<DnsSecKey>(), dsSignature.Message);
+            if (dsSignature.Status != DnsSecValidationStatus.Secure) return new ZoneKeysResult(dsSignature.Status, Array.Empty<DnsSecKey>(), dsSignature.Message, dsSignature.OverIterationLimit);
 
             var delegations = new List<(ushort KeyTag, byte Algorithm, byte DigestType, byte[] Digest)>();
             bool readable = true;
@@ -434,7 +434,7 @@ namespace DnsClientX {
                 $"The secure parent proves that {zone} has no DS record.", requireParent: true).ConfigureAwait(false);
             return result.Status == DnsSecValidationStatus.Secure
                 ? ZoneKeysResult.Insecure(result.Message)
-                : new ZoneKeysResult(result.Status, Array.Empty<DnsSecKey>(), result.Message);
+                : new ZoneKeysResult(result.Status, Array.Empty<DnsSecKey>(), result.Message, result.OverIterationLimit);
         }
 
         private async Task<DnsSecValidationResult> ValidateDenialBySignerAsync(DnsResponse response,
@@ -466,7 +466,7 @@ namespace DnsClientX {
             foreach (KeyValuePair<string, List<DnsWireResourceRecord>> candidate in candidates) {
                 ZoneKeysResult keys = await GetZoneKeysAsync(candidate.Key, cancellationToken).ConfigureAwait(false);
                 if (keys.Status != DnsSecValidationStatus.Secure) {
-                    bestFailure = new DnsSecValidationResult(keys.Status, keys.Message);
+                    bestFailure = new DnsSecValidationResult(keys.Status, keys.Message, keys.OverIterationLimit);
                     continue;
                 }
 
@@ -491,7 +491,8 @@ namespace DnsClientX {
                     continue;
                 }
                 if (exceeded) {
-                    return DnsSecValidationResult.Insecure($"The NSEC3 records of {candidate.Key} use more than {DnsSecProof.MaxSupportedNsec3Iterations} hash iterations (RFC 9276).");
+                    return new DnsSecValidationResult(DnsSecValidationStatus.Insecure,
+                        $"The NSEC3 records of {candidate.Key} use more than {DnsSecProof.MaxSupportedNsec3Iterations} hash iterations (RFC 9276).", overIterationLimit: true);
                 }
                 if (proves(restricted)) return DnsSecValidationResult.Secure(successMessage);
             }
@@ -602,12 +603,12 @@ namespace DnsClientX {
                 DnsResponse response = await _lookup(current, DnsRecordType.DS, cancellationToken).ConfigureAwait(false);
                 if (!(response.WireAnswers ?? Array.Empty<DnsWireResourceRecord>()).Any(record => record.Type == DnsRecordType.DS)) {
                     ZoneKeysResult result = await ValidateUnsignedDelegationAsync(current, response, cancellationToken).ConfigureAwait(false);
-                    if (result.Status == DnsSecValidationStatus.Insecure) return DnsSecValidationResult.Insecure(result.Message);
+                    if (result.Status == DnsSecValidationStatus.Insecure) return new DnsSecValidationResult(result.Status, result.Message, result.OverIterationLimit);
                     if (result.Status == DnsSecValidationStatus.Bogus) return DnsSecValidationResult.Bogus(result.Message);
                 } else if (type != DnsRecordType.DS || current != DnsWireNameCodec.Canonical(name)) {
                     // Nobody here can check a zone with only unknown algorithms, signed answer or not. Its DS records belong to the parent.
                     ZoneKeysResult keys = await GetZoneKeysAsync(current, cancellationToken).ConfigureAwait(false);
-                    if (keys.Status == DnsSecValidationStatus.Insecure) return DnsSecValidationResult.Insecure(keys.Message);
+                    if (keys.Status == DnsSecValidationStatus.Insecure) return new DnsSecValidationResult(keys.Status, keys.Message, keys.OverIterationLimit);
                 }
                 current = DnsWireNameCodec.ParentName(current);
             }
@@ -717,7 +718,8 @@ namespace DnsClientX {
         }
 
         private readonly struct ZoneKeysResult {
-            internal ZoneKeysResult(DnsSecValidationStatus status, IReadOnlyCollection<DnsSecKey> keys, string message) {
+            internal ZoneKeysResult(DnsSecValidationStatus status, IReadOnlyCollection<DnsSecKey> keys, string message, bool overIterationLimit = false) {
+                OverIterationLimit = overIterationLimit;
                 Status = status;
                 Keys = keys;
                 Message = message;
@@ -725,6 +727,7 @@ namespace DnsClientX {
             internal DnsSecValidationStatus Status { get; }
             internal IReadOnlyCollection<DnsSecKey> Keys { get; }
             internal string Message { get; }
+            internal bool OverIterationLimit { get; }
             internal static ZoneKeysResult Secure(IReadOnlyCollection<DnsSecKey> keys, string message) => new(DnsSecValidationStatus.Secure, keys, message);
             internal static ZoneKeysResult Insecure(string message) => new(DnsSecValidationStatus.Insecure, Array.Empty<DnsSecKey>(), message);
             internal static ZoneKeysResult Bogus(string message) => new(DnsSecValidationStatus.Bogus, Array.Empty<DnsSecKey>(), message);
