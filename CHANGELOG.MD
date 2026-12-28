@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Packages
+
+- `DnsClientX.DnsCrypt`, `DnsClientX.Odoh` and `DnsClientX.DnsSec.EdDsa` are published on NuGet, with the same version as `DnsClientX`. Before, they had to be built from source.
+
 ### Supported versions
 
 - .NET 8 and PowerShell 7.4 are no longer supported. The packages target .NET 10, .NET Framework 4.7.2 and .NET Standard 2.0, and the module needs Windows PowerShell 5.1 or PowerShell 7.6 or later.

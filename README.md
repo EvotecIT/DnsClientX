@@ -22,15 +22,23 @@ dotnet add package DnsClientX
 Install-Module DnsClientX -Scope CurrentUser
 ```
 
-The 2.2.0 release includes the core NuGet package, PowerShell module and CLI archives. `DnsClientX.Odoh`, `DnsClientX.DnsCrypt` and `DnsClientX.DnsSec.EdDsa` are **not published on NuGet** and are not included in these artifacts. Their examples require a provider built from the same source revision, with its dependencies deployed beside the provider DLL. Core DNS queries, DNSSEC algorithms supported by the running target, and the module work without these providers.
+DNSCrypt, Oblivious DoH and Ed25519/Ed448 validation are optional packages, so the core has no cryptographic dependencies. Use the same version as `DnsClientX`:
+
+```powershell
+dotnet add package DnsClientX.DnsCrypt
+dotnet add package DnsClientX.Odoh
+dotnet add package DnsClientX.DnsSec.EdDsa
+```
+
+The packages are available from version 2.4.0. The PowerShell module and the CLI do not include them; they load a provider DLL that you deploy together with its dependencies.
 
 ## Native AOT
 
-The .NET 10 library is trim and Native AOT compatible. Its build enables the trim, single-file and AOT analyzers and treats warnings as errors. CI publishes and runs a native consumer on Windows, Linux and macOS. It checks loopback DNS queries, typed answers, caching, JSON output, resolver profile and score persistence, and the source-only providers' static entry points.
+The .NET 10 library is trim and Native AOT compatible. Its build enables the trim, single-file and AOT analyzers and treats warnings as errors. CI publishes and runs a native consumer on Windows, Linux and macOS. It checks loopback DNS queries, typed answers, caching, JSON output, resolver profile and score persistence, and the optional providers' static entry points.
 
 Library-owned JSON documents use source-generated contracts. For caller-owned payloads, pass a generated `JsonTypeInfo<T>` to `DnsClientXJsonSerializer.Serialize` or `Deserialize`. The original generic helpers retain reflection-based serialization and carry trim/AOT annotations. `CreateSerializerOptions` retains its general enum converter and carries an AOT annotation.
 
-Reference optional providers directly and assign their transport or verifier instance in native applications. `DnsWireTransportProviderLoader.Load` and `DnsSecSignatureVerifierLoader.Load` load assemblies dynamically and carry trim/AOT annotations. The optional providers remain source-only.
+Reference optional providers directly and assign their transport or verifier instance in native applications. `DnsWireTransportProviderLoader.Load` and `DnsSecSignatureVerifierLoader.Load` load assemblies dynamically and carry trim/AOT annotations.
 
 ## Quick start
 
@@ -63,7 +71,7 @@ Resolve-Dns -Name evotec.pl -Type A -DnsProvider Cloudflare,Quad9 -ResolverStrat
 | Surfaces | The .NET library, a PowerShell module with 20 cmdlets for Windows PowerShell 5.1 and PowerShell 7.6+, and a CLI | [PowerShell guide](https://domaindetective.dev/docs/dnsclientx/powershell/) |
 
 > [!NOTE]
-> Version 2.2.0 includes the CLI, designated-resolver discovery and the newer cmdlets (`Test-DnsHealth`, `Get-DnsDesignatedResolver`, `Receive-DnsService`, `Get-DnsQueryExplanation`, `Compare-DnsResolverSnapshot`, `Get-DnsCache` and `Clear-DnsCache`). The optional `DnsClientX.Odoh`, `DnsClientX.DnsCrypt` and `DnsClientX.DnsSec.EdDsa` projects remain source-only: they are not published on NuGet and are excluded from the 2.2.0 artifacts. See the [changelog](CHANGELOG.MD) for released versions.
+> Version 2.2.0 includes the CLI, designated-resolver discovery and the newer cmdlets (`Test-DnsHealth`, `Get-DnsDesignatedResolver`, `Receive-DnsService`, `Get-DnsQueryExplanation`, `Compare-DnsResolverSnapshot`, `Get-DnsCache` and `Clear-DnsCache`). The optional packages `DnsClientX.Odoh`, `DnsClientX.DnsCrypt` and `DnsClientX.DnsSec.EdDsa` are on NuGet from version 2.4.0. See the [changelog](CHANGELOG.MD) for released versions.
 
 ## Used by
 
@@ -1143,7 +1151,7 @@ Console.WriteLine(response.DnsSecValidationMessage);
 
 The resolver-provided `AuthenticData` flag and local validation are deliberately separate. `Secure` means DnsClientX built and verified a chain to a configured root trust anchor; `Insecure` means a secure parent authenticated an unsigned delegation, or a zone whose security cannot be judged: its DS records use only unknown algorithms or digests, its denial uses NSEC3 Opt-Out (as in `com` and `org`), or its NSEC3 records use more than 50 extra hash iterations; `Bogus` is a cryptographic or proof failure; and `Indeterminate` means the response, trust state, or supported algorithms were insufficient. The dependency-free validator supports RSA/SHA-1 (algorithms 5 and 7, for compatibility), RSA/SHA-256, RSA/SHA-512, ECDSA P-256/SHA-256 and ECDSA P-384/SHA-384 on every target. The .NET Standard build uses ECDSA where the platform has it, which .NET Framework before 4.7 does not. Ed25519 and Ed448 are supplied by the optional package below rather than claimed by the core.
 
-The optional `DnsClientX.DnsSec.EdDsa` project supplies Ed25519 and Ed448, and ECDSA P-256/P-384 for platforms without it. It is not published on NuGet; build it from source before using the example below. It uses `BouncyCastle.Cryptography`; the core package does not depend on it:
+The optional `DnsClientX.DnsSec.EdDsa` package supplies Ed25519 and Ed448, and ECDSA P-256/P-384 for platforms without it. It uses `BouncyCastle.Cryptography`; the core package does not depend on it:
 
 ```csharp
 using DnsClientX.DnsSec.EdDsa;
@@ -2218,8 +2226,8 @@ Run the unified build from the repository root with PSPublishModule 3.0.211 or l
 ./Module/Build/Build-Module.ps1 -RunMode Publish
 ```
 
-The release uses one three-part `2.1.x` version for `DnsClientX`, the optional
-`DnsClientX.DnsSec.EdDsa` package, and the PowerShell module. PowerForge resolves the
+The release uses one three-part version for `DnsClientX`, the optional packages
+`DnsClientX.DnsCrypt`, `DnsClientX.DnsSec.EdDsa` and `DnsClientX.Odoh`, and the PowerShell module. PowerForge resolves the
 next package version, synchronizes it with the module's published versions, and
 updates the PowerShell and CLI assembly versions. The packages build before the
 module. Publication runs in order: NuGet, PowerShell Gallery, then GitHub.

@@ -7,7 +7,7 @@ param(
 
     [bool] $UpdateVersions = $true,
 
-    [string] $ModuleVersion = '2.3.X',
+    [string] $ModuleVersion = '2.4.X',
 
     [switch] $SkipInstall,
 
