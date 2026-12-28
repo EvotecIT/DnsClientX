@@ -46,6 +46,8 @@ public class DnsNetworkResolverTests {
     [InlineData("0A000001", "0001 0004 03 646F74 0004 0004 0A000001")]
     [InlineData("0A000001", "0001 0009 03 646F74")]
     [InlineData("0A000001", "0003 0002 0355 0001 0004 03 646F74")]
+    [InlineData("0A000001", "0001 0003 02 6832")]
+    [InlineData("0A000001", "0001 0003 02 6832 0007 0004 2F626164")]
     public void InvalidResolverIsLeftOut(string addresses, string parameters) {
         byte[] option = V4(1, addresses, parameters).Concat(V4(2, "0A000009", Dot)).Concat(new byte[] { 1, 0, 9 }).ToArray();
 

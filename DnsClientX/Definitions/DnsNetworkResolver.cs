@@ -186,7 +186,8 @@ public sealed class DnsNetworkResolver {
             // Priority 0 would make an SVCB record an alias. Here it only sets the order.
             record = DnsSvcbCodec.Read(new DnsWireReader(new byte[] { 0, 1 }.Concat(name).Concat(parameters).ToArray()));
             // The addresses above replace address hints, so hints are not allowed.
-            if (addresses.Count == 0 || record.Parameters.ContainsKey(4) || record.Parameters.ContainsKey(6)) {
+            if (addresses.Count == 0 || record.Parameters.ContainsKey(4) || record.Parameters.ContainsKey(6)
+                || DnsServiceBindingSelection.HasInvalidDohPath(record)) {
                 return;
             }
             resolvers.Add(new DnsNetworkResolver((priority[0] << 8) | priority[1], record.Target, addresses.ToArray(),

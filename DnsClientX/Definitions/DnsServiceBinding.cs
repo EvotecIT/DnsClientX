@@ -76,8 +76,7 @@ public static class DnsServiceBindingSelection {
             }
 
             DnsDohUriTemplate? path = null;
-            bool advertisesHttp = record.Alpn.Any(IsHttp);
-            if ((advertisesHttp || record.Parameters.ContainsKey(7)) && !TryReadDohPath(record, out path)) {
+            if (NeedsDohPath(record) && !TryReadDohPath(record, out path)) {
                 continue;
             }
 
@@ -93,6 +92,11 @@ public static class DnsServiceBindingSelection {
 
         return selected.ToArray();
     }
+
+    /// <summary>Whether the path for DNS over HTTPS is broken, or missing although the record offers HTTP (RFC 9461).</summary>
+    internal static bool HasInvalidDohPath(SvcbRecord record) => NeedsDohPath(record) && !TryReadDohPath(record, out _);
+
+    private static bool NeedsDohPath(SvcbRecord record) => record.Alpn.Any(IsHttp) || record.Parameters.ContainsKey(7);
 
     private static bool IsHttp(string protocol) => protocol == "h2" || protocol == "http/1.1" || protocol == "h3";
     private static bool TryFormat(string protocol, out DnsRequestFormat format) {
