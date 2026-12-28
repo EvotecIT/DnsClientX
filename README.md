@@ -269,7 +269,7 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
   - No external dependencies
   - DoH3 and DoQ stay in the core package with no added NuGet transport dependencies
 - **.NET Standard 2.0** (Cross-platform compatibility)
-  - .NET 8 and .NET 9 applications get this build. It has no DoH3, DoQ or gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, zone transfers over TLS or built-in ECDSA DNSSEC validation, and it sends DoH as HTTP/1.1. Move them to .NET 10, or stay on 2.3.4
+  - .NET 8 and .NET 9 applications get this build. It has no DoH3, DoQ or gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, or zone transfers over TLS, and it sends DoH as HTTP/1.1. Move them to .NET 10, or stay on 2.3.4
   - System.Text.Json (10.0.12)
   - Microsoft.Bcl.AsyncInterfaces (10.0.12)
 - **.NET Framework 4.7.2** (Windows only)
@@ -658,7 +658,7 @@ On Linux, discovery reads the complete ordered search list from `/etc/resolv.con
 
 NRPT enforcement is enabled by default for system endpoints and can be deliberately disabled with `Configuration.UseSystemDnsPolicies`. The applied match is available as `DnsResponse.AppliedSystemDnsPolicy`. DnsClientX reads policy directly and does not emulate Windows DirectAccess, VPN activation, or IPsec state; use the operating-system resolver API when those services own the policy.
 
-Persistent TCP/DoT reuse is enabled by default. Set `EnableTcpConnectionReuse = false` only for compatibility diagnostics with a broken server. `MaxTcpQueriesPerConnection` bounds in-flight queries on one connection and defaults to 128. The configured timeout covers capacity, connection, transaction-ID reservation, write, and response waits. Caller cancellation removes only that transaction; late responses are consumed without completing another query.
+Persistent TCP/DoT reuse is enabled by default. Set `EnableTcpConnectionReuse = false` only for compatibility diagnostics with a broken server. `MaxTcpQueriesPerConnection` bounds in-flight queries on one connection and defaults to 128. Lookups share one connection to a server; when it has eight unanswered queries another one is opened, up to four. A fixed local port or a limit of eight or less keeps it at one. The configured timeout covers capacity, connection, transaction-ID reservation, write, and response waits. Caller cancellation removes only that transaction; late responses are consumed without completing another query.
 
 This direct DNS client does not delegate name resolution to the operating-system resolver service and does not claim parity with every platform-specific resolver feature. Configure a `Configuration` instance before issuing concurrent queries; each query takes a defensive snapshot, but concurrent mutation of shared configuration is not a supported control plane.
 
@@ -1128,9 +1128,9 @@ Console.WriteLine($"Local DNSSEC status: {response.DnsSecValidationStatus}");
 Console.WriteLine(response.DnsSecValidationMessage);
 ```
 
-The resolver-provided `AuthenticData` flag and local validation are deliberately separate. `Secure` means DnsClientX built and verified a chain to a configured root trust anchor; `Insecure` means a secure parent authenticated an unsigned delegation, or a zone whose security cannot be judged: its DS records use only unknown algorithms or digests, its denial uses NSEC3 Opt-Out (as in `com` and `org`), or its NSEC3 records use more than 50 extra hash iterations; `Bogus` is a cryptographic or proof failure; and `Indeterminate` means the response, trust state, or supported algorithms were insufficient. The dependency-free validator supports RSA/SHA-1 (algorithms 5 and 7, for compatibility), RSA/SHA-256, and RSA/SHA-512 on every target. The .NET 10 assets also support ECDSA P-256/SHA-256 and ECDSA P-384/SHA-384. Ed25519 and Ed448 are supplied by the optional package below rather than claimed by the core.
+The resolver-provided `AuthenticData` flag and local validation are deliberately separate. `Secure` means DnsClientX built and verified a chain to a configured root trust anchor; `Insecure` means a secure parent authenticated an unsigned delegation, or a zone whose security cannot be judged: its DS records use only unknown algorithms or digests, its denial uses NSEC3 Opt-Out (as in `com` and `org`), or its NSEC3 records use more than 50 extra hash iterations; `Bogus` is a cryptographic or proof failure; and `Indeterminate` means the response, trust state, or supported algorithms were insufficient. The dependency-free validator supports RSA/SHA-1 (algorithms 5 and 7, for compatibility), RSA/SHA-256, RSA/SHA-512, ECDSA P-256/SHA-256 and ECDSA P-384/SHA-384 on every target. The .NET Standard build uses ECDSA where the platform has it, which .NET Framework before 4.7 does not. Ed25519 and Ed448 are supplied by the optional package below rather than claimed by the core.
 
-The optional `DnsClientX.DnsSec.EdDsa` project supplies ECDSA P-256/P-384 on .NET Framework and .NET Standard, and Ed25519/Ed448 on any supported target. It is not published on NuGet; build it from source before using the example below. It uses `BouncyCastle.Cryptography`; the core package does not depend on it:
+The optional `DnsClientX.DnsSec.EdDsa` project supplies Ed25519 and Ed448, and ECDSA P-256/P-384 for platforms without it. It is not published on NuGet; build it from source before using the example below. It uses `BouncyCastle.Cryptography`; the core package does not depend on it:
 
 ```csharp
 using DnsClientX.DnsSec.EdDsa;

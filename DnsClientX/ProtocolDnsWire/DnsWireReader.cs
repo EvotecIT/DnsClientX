@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 namespace DnsClientX {
     internal sealed class DnsWireReader {
@@ -59,7 +58,9 @@ namespace DnsClientX {
             int expandedLength = 1;
             int pointerCount = 0;
             Span<int> visited = stackalloc int[128];
-            StringBuilder? name = null;
+            // An escaped octet takes four characters.
+            Span<char> name = stackalloc char[1024];
+            int nameLength = 0;
 
             while (true) {
                 if (current < 0 || current >= _message.Length) throw new DnsClientException("DNS name extends beyond the message boundary.");
@@ -68,7 +69,7 @@ namespace DnsClientX {
                 if (length == 0) {
                     if (!jumped) directPosition = current;
                     Position = directPosition;
-                    return name == null ? "." : name.ToString();
+                    return nameLength == 0 ? "." : name.Slice(0, nameLength).ToString();
                 }
 
                 if ((length & 0xC0) == 0xC0) {
@@ -92,25 +93,29 @@ namespace DnsClientX {
                 if (current + length > limit) throw new DnsClientException("DNS label extends beyond the message boundary.");
                 expandedLength += length + 1;
                 if (expandedLength > 255) throw new DnsClientException("Expanded DNS name exceeds 255 octets.");
-                name ??= new StringBuilder();
-                AppendPresentationLabel(name, _message, current, length);
-                name.Append('.');
+                nameLength = AppendPresentationLabel(name, nameLength, _message, current, length);
+                name[nameLength++] = '.';
                 current += length;
                 if (!jumped) directPosition = current;
             }
         }
 
-        private static void AppendPresentationLabel(StringBuilder builder, byte[] message, int offset, int length) {
+        private static int AppendPresentationLabel(Span<char> name, int position, byte[] message, int offset, int length) {
             for (int i = 0; i < length; i++) {
                 byte value = message[offset + i];
                 if (value == (byte)'.' || value == (byte)'\\' || value == (byte)'"') {
-                    builder.Append('\\').Append((char)value);
+                    name[position++] = '\\';
+                    name[position++] = (char)value;
                 } else if (value < 0x21 || value > 0x7E) {
-                    builder.Append('\\').Append(value.ToString("D3", System.Globalization.CultureInfo.InvariantCulture));
+                    name[position++] = '\\';
+                    name[position++] = (char)('0' + value / 100);
+                    name[position++] = (char)('0' + value / 10 % 10);
+                    name[position++] = (char)('0' + value % 10);
                 } else {
-                    builder.Append((char)value);
+                    name[position++] = (char)value;
                 }
             }
+            return position;
         }
 
         private void Ensure(int count) {

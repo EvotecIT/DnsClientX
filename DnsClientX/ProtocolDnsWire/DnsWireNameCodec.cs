@@ -11,6 +11,9 @@ namespace DnsClientX {
             string value = name.Trim();
             if (value.Length == 0) throw new ArgumentException("DNS name must not be empty.", nameof(name));
             if (value == ".") return ".";
+            if (IsPlainName(value)) {
+                return value[value.Length - 1] == '.' ? value : value + ".";
+            }
 
             if (value.IndexOf('\\') >= 0) {
                 byte[][] escapedLabels = ParseEscapedLabels(value);
@@ -39,6 +42,27 @@ namespace DnsClientX {
             }
             if (wireLength > 255) throw new ArgumentException("A DNS name cannot exceed 255 wire-format octets.", nameof(name));
             return string.Join(".", output) + ".";
+        }
+
+        /// <summary>Whether a name is valid and needs no escaping or IDN conversion, as nearly every name.</summary>
+        private static bool IsPlainName(string value) {
+            int length = value[value.Length - 1] == '.' ? value.Length - 1 : value.Length;
+            if (length > 253) {
+                return false;
+            }
+            int labelLength = 0;
+            for (int index = 0; index < length; index++) {
+                char character = value[index];
+                if (character == '.') {
+                    if (labelLength == 0) {
+                        return false;
+                    }
+                    labelLength = 0;
+                } else if (character < 0x21 || character > 0x7E || character == '\\' || character == '"' || ++labelLength > 63) {
+                    return false;
+                }
+            }
+            return labelLength != 0;
         }
 
         private static bool IsAscii(string value) {
