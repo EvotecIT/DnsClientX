@@ -128,13 +128,17 @@ namespace DnsClientX {
         /// </summary>
         private PoolKey ChooseSlot(PoolKey key) {
             // A fixed local port allows only one connection, and a low limit asks for little parallel work.
-            if (key.LocalPort != 0 || key.MaxInFlight <= QueriesBeforeNextConnection) return key;
+            if (key.LocalPort != 0 || key.MaxInFlight <= QueriesBeforeNextConnection) {
+                return key;
+            }
             PoolKey best = key;
             int fewest = int.MaxValue;
             for (int slot = 0; slot < MaximumSharedConnections; slot++) {
                 PoolKey candidate = key.WithSlot(slot);
                 int inFlight = _connections.TryGetValue(candidate, out DnsStreamConnection? connection) ? connection.InFlight : 0;
-                if (inFlight < QueriesBeforeNextConnection) return candidate;
+                if (inFlight < QueriesBeforeNextConnection) {
+                    return candidate;
+                }
                 if (inFlight < fewest) {
                     fewest = inFlight;
                     best = candidate;
@@ -173,18 +177,22 @@ namespace DnsClientX {
                 } catch (DnsStreamConnectionException exception) {
                     connection.Retire(exception);
                     TryRemoveConnection(key, connection);
-                    if (dedicated
-                        || route.Superseded
-                        || attempt == maximumAttempts
-                        || (attempt == maximumAttempts - 1 && !connection.WasConnected)
+                    if (route.Superseded
                         || deadlineToken.IsCancellationRequested
                         || !IsRetryableConnectionFailure(exception)) {
                         throw;
                     }
-                    if (key.Slot != 0 && !connection.WasConnected) {
-                        // The server may limit connections per client. The first one can still take the query.
+                    if (key.Slot != 0) {
+                        // The server may limit connections per client, by refusing or by closing the extra ones.
+                        // The query starts over on the first connection, as if there were no other.
                         key = key.WithSlot(0);
+                        attempt = 0;
                         continue;
+                    }
+                    if (dedicated
+                        || attempt == maximumAttempts
+                        || (attempt == maximumAttempts - 1 && !connection.WasConnected)) {
+                        throw;
                     }
                     // Some servers close after one reply and drop every other query on the connection. Sharing the
                     // next connection would lose queries again. A fixed local port allows only one connection.
@@ -663,7 +671,9 @@ namespace DnsClientX {
                             }
                             int read = await stream.ReadAsync(buffer, end, buffer.Length - end, cancellationToken)
                                 .ConfigureAwait(false);
-                            if (read == 0) throw new EndOfStreamException("Stream ended before the declared DNS message length.");
+                            if (read == 0) {
+                                throw new EndOfStreamException("Stream ended before the declared DNS message length.");
+                            }
                             end += read;
                             continue;
                         }

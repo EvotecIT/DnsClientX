@@ -315,6 +315,13 @@ public sealed class ConnectionRecoveryTests {
         Assert.Equal(expectedAttempts, sockets.Count);
     }
 
+    /// <summary>The port is picked while the socket is opened, where a failure is tried again, and not on connect.</summary>
+    [Fact]
+    public void UdpSocketHasItsPortWhenOpened() {
+        using UdpClient client = SocketBinding.CreateUdpClient(AddressFamily.InterNetwork);
+        Assert.NotEqual(0, Assert.IsType<IPEndPoint>(client.Client.LocalEndPoint).Port);
+    }
+
     /// <summary>Each UDP query leaves from its own port, and the ports do not follow each other.</summary>
     [Fact]
     public async Task UdpLookupsUseUnpredictablePorts() {

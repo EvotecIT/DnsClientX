@@ -43,7 +43,9 @@ namespace DnsClientX {
 
         internal static bool IsSupportedAlgorithm(byte algorithm, IDnsSecSignatureVerifier? extension = null) {
             if (algorithm == 5 || algorithm == 7 || algorithm == 8 || algorithm == 10) return true;
-            if ((algorithm == 13 || algorithm == 14) && HasEcdsa) return true;
+            if ((algorithm == 13 || algorithm == 14) && HasEcdsa) {
+                return true;
+            }
             return extension?.SupportsAlgorithm((DnsKeyAlgorithm)algorithm) == true;
         }
 
@@ -103,7 +105,9 @@ namespace DnsClientX {
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool VerifyEcdsa(DnsSecKey key, byte[] data, byte[] signature) {
             int coordinateLength = key.Algorithm == 13 ? 32 : 48;
-            if (key.PublicKey.Length != coordinateLength * 2 || signature.Length != coordinateLength * 2) return false;
+            if (key.PublicKey.Length != coordinateLength * 2 || signature.Length != coordinateLength * 2) {
+                return false;
+            }
             var parameters = new ECParameters {
                 Curve = key.Algorithm == 13 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384,
                 Q = new ECPoint {

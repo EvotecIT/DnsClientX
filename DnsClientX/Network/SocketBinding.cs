@@ -14,6 +14,8 @@ namespace DnsClientX {
         /// </summary>
         internal static UdpClient CreateUdpClient(AddressFamily family, IPEndPoint? localEndPoint = null,
             Action<Socket, IPEndPoint?, AddressFamily>? bind = null) {
+            // Without an explicit bind the port is only picked on connect, after the attempts below.
+            localEndPoint ??= new IPEndPoint(family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
             for (int attempt = 1; ; attempt++) {
                 try {
                     return OpenUdpClient(family, localEndPoint, bind ?? Bind);

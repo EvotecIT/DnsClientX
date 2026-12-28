@@ -83,10 +83,19 @@ public class ParallelStreamQueryTests {
     /// <summary>A server that refuses more connections still answers every query on the first one.</summary>
     [Fact]
     public async Task RefusedConnectionFallsBackToTheFirst() {
-        using var server = new StreamServer(StreamServer.EchoAsync);
+        var refused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new StreamServer(async (stream, number) => {
+            // The first connection stays busy until another one was tried.
+            while (true) {
+                _ = AnswerAfterAsync(refused.Task, stream, await StreamServer.ReadAsync(stream));
+            }
+        });
         int attempts = 0;
         using var pool = new DnsStreamConnectionPool(connectOverride: async (client, address, port, _, _) => {
-            if (Interlocked.Increment(ref attempts) > 1) throw new SocketException((int)SocketError.ConnectionRefused);
+            if (Interlocked.Increment(ref attempts) > 1) {
+                refused.TrySetResult(true);
+                throw new SocketException((int)SocketError.ConnectionRefused);
+            }
             await client.ConnectAsync(address, port);
         });
 
@@ -95,6 +104,33 @@ public class ParallelStreamQueryTests {
         Assert.Equal(Enumerable.Range(1, 40), replies.Select(reply => (reply[0] << 8) | reply[1]));
         Assert.Equal(1, server.Accepted);
         Assert.True(attempts > 1);
+    }
+
+    /// <summary>A server that accepts more connections and closes them still answers every query on the first one.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClosedConnectionFallsBackToTheFirst(bool readsQuery) {
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new StreamServer(async (stream, number) => {
+            if (number > 1) {
+                if (readsQuery) {
+                    await StreamServer.ReadAsync(stream);
+                }
+                stream.Dispose();
+                closed.TrySetResult(true);
+                return;
+            }
+            while (true) {
+                _ = AnswerAfterAsync(closed.Task, stream, await StreamServer.ReadAsync(stream));
+            }
+        });
+        using var pool = new DnsStreamConnectionPool();
+
+        byte[][] replies = await Task.WhenAll(Enumerable.Range(1, 40).Select(id => Query(pool, server.Port, id)));
+
+        Assert.Equal(Enumerable.Range(1, 40), replies.Select(reply => (reply[0] << 8) | reply[1]));
+        Assert.True(server.Accepted > 1);
     }
 
     /// <summary>When every shared connection goes silent at once, for example after sleep, the next lookups still succeed.</summary>
