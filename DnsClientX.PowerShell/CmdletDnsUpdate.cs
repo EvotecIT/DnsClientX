@@ -21,6 +21,10 @@ namespace DnsClientX.PowerShell;
 ///   <para>Delete one value while preserving the rest of the RRset</para>
 ///   <code>Invoke-DnsUpdate -Zone example.com -Server 127.0.0.1 -Name www.example.com -Type A -Data 192.0.2.10 -DeleteValue</code>
 /// </example>
+/// <example>
+///   <para>Update a zone of Active Directory that only allows secure updates</para>
+///   <code>Invoke-DnsUpdate -Zone example.com -Server dc01.example.com -Name www.example.com -Type A -Data 192.0.2.10 -Kerberos</code>
+/// </example>
 [Cmdlet(VerbsLifecycle.Invoke, "DnsUpdate", DefaultParameterSetName = "Record", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.Medium)]
 public sealed class CmdletDnsUpdate : AsyncPSCmdlet {
     /// <summary>Zone to update.</summary>
@@ -65,6 +69,19 @@ public sealed class CmdletDnsUpdate : AsyncPSCmdlet {
     [Parameter]
     public TsigKey? TsigKey { get; set; }
 
+    /// <summary>Signs the update with a Kerberos login (GSS-TSIG), as secure updates of Active Directory need. Server must be the host name of the DNS server, unless KerberosServerName is used.</summary>
+    [Parameter]
+    public SwitchParameter Kerberos { get; set; }
+
+    /// <summary>Host name of the DNS server for Kerberos, when Server is an address or another name for it.</summary>
+    [Parameter]
+    public string? KerberosServerName { get; set; }
+
+    /// <summary>Account for Kerberos. By default the current account is used.</summary>
+    [Parameter]
+    [Credential]
+    public PSCredential? Credential { get; set; }
+
     /// <summary>Atomic update batch with optional server-side prerequisites.</summary>
     [Parameter(Mandatory = true, ParameterSetName = "Batch", ValueFromPipeline = true)]
     [ValidateNotNull]
@@ -74,6 +91,12 @@ public sealed class CmdletDnsUpdate : AsyncPSCmdlet {
     protected override async Task ProcessRecordAsync() {
         if (Delete.IsPresent && DeleteValue.IsPresent) {
             throw new PSArgumentException("-Delete and -DeleteValue cannot be used together.");
+        }
+        if (TsigKey != null && Kerberos.IsPresent) {
+            throw new PSArgumentException("-TsigKey and -Kerberos cannot be used together.");
+        }
+        if (!Kerberos.IsPresent && (Credential != null || !string.IsNullOrEmpty(KerberosServerName))) {
+            throw new PSArgumentException("-Credential and -KerberosServerName require -Kerberos.");
         }
         if (DeleteValue.IsPresent && string.IsNullOrWhiteSpace(Data)) {
             throw new PSArgumentException("-DeleteValue requires -Data with the exact record value to remove.");
@@ -99,7 +122,12 @@ public sealed class CmdletDnsUpdate : AsyncPSCmdlet {
             }
         };
 
-        var options = new ResolverExecutionClientOptions { TsigKey = TsigKey };
+        var options = new ResolverExecutionClientOptions {
+            TsigKey = TsigKey,
+            GssTsig = Kerberos.IsPresent
+                ? new GssTsigOptions { ServerName = KerberosServerName, Credential = Credential?.GetNetworkCredential() }
+                : null
+        };
 
         DnsResponse result = Batch != null
             ? await ResolverUpdateWorkflow.UpdateBatchAsync(target, Batch, options, CancelToken).ConfigureAwait(false)

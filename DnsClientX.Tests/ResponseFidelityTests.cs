@@ -31,12 +31,12 @@ public class ResponseFidelityTests {
         Assert.Equal("192.0.2.1", response.Answers[1].Data);
     }
 
-    /// <summary>Some servers send only a header with an error. Its code is reported at once, without retries.</summary>
+    /// <summary>Some servers send only a header with an error. Its code is reported without retries. FORMERR and NOTIMP can mean that the server has no EDNS, so the query is sent once more without it.</summary>
     [Theory]
-    [InlineData(1, DnsResponseCode.FormatError)]
-    [InlineData(4, DnsResponseCode.NotImplemented)]
-    [InlineData(5, DnsResponseCode.Refused)]
-    public async Task ErrorWithoutQuestionKeepsItsCode(byte code, DnsResponseCode expected) {
+    [InlineData(1, DnsResponseCode.FormatError, 2)]
+    [InlineData(4, DnsResponseCode.NotImplemented, 2)]
+    [InlineData(5, DnsResponseCode.Refused, 1)]
+    public async Task ErrorWithoutQuestionKeepsItsCode(byte code, DnsResponseCode expected, int expectedQueries) {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         int queries = 0;
@@ -61,7 +61,7 @@ public class ResponseFidelityTests {
         Assert.Equal(expected, response.Status);
         Assert.Equal(expected, response.ReceivedResponseCode);
         Assert.Equal("www.example.com", Assert.Single(response.Questions).Name);
-        Assert.Equal(1, Volatile.Read(ref queries));
+        Assert.Equal(expectedQueries, Volatile.Read(ref queries));
     }
 
     /// <summary>Only an error may leave out the question. A success or a reply with records still needs it.</summary>

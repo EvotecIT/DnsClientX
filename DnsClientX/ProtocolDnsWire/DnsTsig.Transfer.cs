@@ -5,7 +5,7 @@ namespace DnsClientX {
     internal static partial class DnsTsig {
         /// <summary>Authenticates one RFC 8945 TCP response sequence.</summary>
         internal sealed class TransferVerifier : IDisposable {
-            private readonly TsigKey key;
+            private readonly DnsTsigAuthenticator key;
             private readonly ushort transactionId;
             private byte[] priorMac;
             private readonly MemoryStream pending = new MemoryStream();
@@ -13,7 +13,7 @@ namespace DnsClientX {
             private ulong lastTime;
             private int unsignedCount;
 
-            internal TransferVerifier(TsigKey key, ushort transactionId, byte[] requestMac) {
+            internal TransferVerifier(DnsTsigAuthenticator key, ushort transactionId, byte[] requestMac) {
                 this.key = key;
                 this.transactionId = transactionId;
                 priorMac = requestMac;
@@ -40,7 +40,7 @@ namespace DnsClientX {
                     input.Write(parsed.UnsignedMessage, 0, parsed.UnsignedMessage.Length);
                     WriteUInt48(input, parsed.Time);
                     WriteUInt16(input, parsed.Fudge);
-                    ValidateMac(ComputeMac(key, input.ToArray()), parsed, priorMac.Length);
+                    ValidateMac(key, input.ToArray(), parsed, priorMac.Length);
                 }
                 started = true;
                 lastTime = parsed.Time;

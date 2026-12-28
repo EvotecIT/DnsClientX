@@ -17,6 +17,7 @@ namespace DnsClientX {
         private EdnsOptions? _ednsOptions;
         private DnsResolverEndpoint? _bootstrapResolver;
         private TsigKey? _tsigKey;
+        private GssTsigOptions? _gssTsig;
         private DnsSelectionStrategy _strategy = DnsSelectionStrategy.First;
         private string? _userAgent;
         private Version? _httpVersion;
@@ -156,6 +157,15 @@ namespace DnsClientX {
         }
 
         /// <summary>
+        /// Signs RFC 2136 DNS UPDATE requests with a Kerberos login (GSS-TSIG), as secure dynamic updates of Active Directory need.
+        /// </summary>
+        /// <param name="options">Server name and account. The defaults use the endpoint's host name and the current account.</param>
+        public ClientXBuilder WithGssTsig(GssTsigOptions? options = null) {
+            _gssTsig = options ?? new GssTsigOptions();
+            return this;
+        }
+
+        /// <summary>
         /// Builds and returns a configured <see cref="ClientX"/> instance.
         /// </summary>
         public ClientX Build() {
@@ -174,6 +184,9 @@ namespace DnsClientX {
             }
             if (_tsigKey != null) {
                 client.EndpointConfiguration.TsigKey = _tsigKey;
+            }
+            if (_gssTsig != null) {
+                client.EndpointConfiguration.GssTsig = _gssTsig;
             }
 
             var names = client.EndpointConfiguration.Hostnames;

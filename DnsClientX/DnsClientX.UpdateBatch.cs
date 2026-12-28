@@ -14,8 +14,7 @@ public partial class ClientX {
         cancellationToken.ThrowIfCancellationRequested();
         Configuration configuration = EndpointConfiguration.CreateQuerySnapshot();
         EnsureWireUpdateTarget(configuration);
-        DnsUpdateRequestMessage message = DnsUpdateMessage.CreateBatchMessage(batch, configuration.TsigKey);
-        DnsResponse response = await DnsWireUpdateTcp.SendUpdateAsync(message, Debug, configuration, cancellationToken).ConfigureAwait(false);
+        DnsResponse response = await DnsWireUpdateTcp.SendUpdateAsync(batch, Debug, configuration, cancellationToken).ConfigureAwait(false);
         if (response.Status != DnsResponseCode.NoError) { throw new DnsClientException($"DNS update failed with {response.Status}", response); }
         return response;
     }

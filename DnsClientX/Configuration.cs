@@ -143,6 +143,9 @@ namespace DnsClientX {
         /// </summary>
         public const int DefaultTimeout = 2000;
 
+        // The largest size that avoids IP fragmentation on practically every path (DNS Flag Day 2020).
+        internal const int DefaultEdnsUdpBufferSize = 1232;
+
         /// <summary>Default maximum number of referral and alias hops for iterative resolution.</summary>
         public const int DefaultIterativeMaxHops = 32;
 
@@ -262,6 +265,26 @@ namespace DnsClientX {
         public bool UseTcpFallback { get; set; } = true;
 
         /// <summary>
+        /// Gets or sets whether UDP queries carry DNS cookies (RFC 7873 and RFC 9018) and replies with a different client
+        /// cookie are rejected. A cookie set in <see cref="EdnsOptions"/> is sent as given instead. EDNS options with
+        /// <see cref="DnsClientX.EdnsOptions.EnableEdns"/> set to <c>false</c> turn cookies off.
+        /// </summary>
+        public bool UseDnsCookies { get; set; } = true;
+
+        /// <summary>
+        /// Gets or sets whether UDP queries use random upper and lower case in the query name (DNS 0x20) and check it on the
+        /// reply. Responses show the name as it was requested. Servers that do not keep the case are asked without it.
+        /// </summary>
+        public bool RandomizeQueryNameCase { get; set; } = true;
+
+        /// <summary>
+        /// Gets or sets whether wire-format queries over TLS, HTTPS and gRPC are padded to a multiple of 128 bytes
+        /// (RFC 8467). DNS over QUIC always pads. EDNS options with their own padding, or with
+        /// <see cref="DnsClientX.EdnsOptions.EnableEdns"/> set to <c>false</c>, turn it off.
+        /// </summary>
+        public bool PadEncryptedQueries { get; set; } = true;
+
+        /// <summary>
         /// Gets or sets the maximum number of HTTP connections allowed per server.
         /// </summary>
         public int MaxConnectionsPerServer { get; set; } = DefaultMaxConnectionsPerServer;
@@ -296,6 +319,12 @@ namespace DnsClientX {
         public TsigKey? TsigKey { get; set; }
 
         /// <summary>
+        /// Gets or sets the Kerberos login that signs RFC 2136 updates, as secure dynamic updates of Active Directory need.
+        /// It can't be combined with <see cref="TsigKey"/> and doesn't apply to zone transfers.
+        /// </summary>
+        public GssTsigOptions? GssTsig { get; set; }
+
+        /// <summary>
         /// Gets or sets the client certificate offered for mutual authentication during RFC 9103 XFR-over-TLS.
         /// </summary>
         public X509Certificate2? ZoneTransferClientCertificate { get; set; }
@@ -316,13 +345,14 @@ namespace DnsClientX {
         public long MaxZoneTransferBytes { get; set; } = 256L * 1024L * 1024L;
 
         /// <summary>
-        /// Gets or sets the UDP buffer size used when sending EDNS queries.
+        /// Gets or sets the UDP buffer size used when sending EDNS queries. The default of 1232 bytes avoids IP fragmentation.
         /// </summary>
         /// <value>The size of the UDP buffer.</value>
-        public int UdpBufferSize { get; set; } = 4096;
+        public int UdpBufferSize { get; set; } = DefaultEdnsUdpBufferSize;
 
         /// <summary>
         /// Gets or sets a value indicating whether EDNS should be enabled for queries.
+        /// <see cref="UseDnsCookies"/> and <see cref="PadEncryptedQueries"/> add an OPT record on their own.
         /// </summary>
         /// <value><c>true</c> to include the OPT record; otherwise, <c>false</c>.</value>
         public bool EnableEdns { get; set; }

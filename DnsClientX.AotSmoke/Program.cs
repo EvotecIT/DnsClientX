@@ -58,6 +58,8 @@ static async Task ServeAsync(UdpClient server, CancellationToken cancellationTok
         "000081800001000100000000076578616d706c6503636f6d0000010001c00c000100010000003c0004c0000201");
     response[0] = request.Buffer[0];
     response[1] = request.Buffer[1];
+    // The question is repeated in the case it was sent in.
+    Array.Copy(request.Buffer, 12, response, 12, 17);
     await server.SendAsync(response, request.RemoteEndPoint, cancellationToken);
 }
 

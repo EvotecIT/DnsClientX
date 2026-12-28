@@ -34,7 +34,7 @@ namespace DnsClientX {
 	    public static class DnsWireMessageParser {
 	        private const int DnsHeaderLength = 12;
 	        private const int QuestionTypeAndClassLength = 4;
-	        private const int MaxNameSegmentsToSkip = 50;
+	        private const int MaxNameLength = 255;
 	        private const int FlagsOffset = 2;
 	        private const int QuestionCountOffset = 4;
 	        private const int AnswerCountOffset = 6;
@@ -185,7 +185,28 @@ namespace DnsClientX {
 
         /// <summary>Safely checks whether an OPT record contains a specific EDNS option code.</summary>
         internal static bool TryContainsEdnsOption(byte[]? data, ushort optionCode, out bool contains) {
-            contains = false;
+            bool parsed = TryReadEdns(data, optionCode, out byte[]? value, out _);
+            contains = value != null;
+            return parsed;
+        }
+
+        /// <summary>Reads the first EDNS option with the given code. False when it is absent or the message is malformed.</summary>
+        internal static bool TryReadEdnsOption(byte[]? data, ushort optionCode, out byte[]? value) =>
+            TryReadEdns(data, optionCode, out value, out _) && value != null;
+
+        /// <summary>Reads the response code including the upper bits from the OPT record. False without an OPT record.</summary>
+        internal static bool TryReadExtendedResponseCode(byte[]? data, out int responseCode) {
+            responseCode = 0;
+            if (!TryReadEdns(data, 0, out _, out uint? optTtl) || optTtl == null) {
+                return false;
+            }
+            responseCode = (int)(optTtl.Value >> 24) << 4 | (data![FlagsOffset + 1] & RcodeMask);
+            return true;
+        }
+
+        private static bool TryReadEdns(byte[]? data, ushort optionCode, out byte[]? value, out uint? optTtl) {
+            value = null;
+            optTtl = null;
             if (data == null || data.Length < DnsHeaderLength) return false;
 
             int offset = QuestionCountOffset;
@@ -203,22 +224,30 @@ namespace DnsClientX {
             int recordCount = an + ns + ar;
             bool sawOpt = false;
             for (int index = 0; index < recordCount; index++) {
+                int owner = offset;
                 if (!TrySkipName(data, ref offset)
                     || !TryReadUInt16(data, ref offset, out ushort type)
                     || !TryReadUInt16(data, ref offset, out _)
-                    || !TryReadUInt32(data, ref offset, out _)
+                    || !TryReadUInt32(data, ref offset, out uint ttl)
                     || !TryReadUInt16(data, ref offset, out ushort length)
                     || offset + length > data.Length) return false;
 
                 int end = offset + length;
                 if (type == (ushort)DnsRecordType.OPT) {
-                    if (index < an + ns || sawOpt) return false;
+                    // The owner has to be the root name (RFC 6891 section 6.1.2).
+                    if (index < an + ns || sawOpt || data[owner] != 0) {
+                        return false;
+                    }
                     sawOpt = true;
+                    optTtl = ttl;
                     while (offset < end) {
                         if (!TryReadUInt16(data, ref offset, out ushort code)
                             || !TryReadUInt16(data, ref offset, out ushort optionLength)
                             || offset + optionLength > end) return false;
-                        if (code == optionCode) contains = true;
+                        if (code == optionCode && value == null) {
+                            value = new byte[optionLength];
+                            Buffer.BlockCopy(data, offset, value, 0, optionLength);
+                        }
                         offset += optionLength;
                     }
                 } else {
@@ -229,8 +258,8 @@ namespace DnsClientX {
             return offset == data.Length;
         }
 
-	        private static bool TrySkipName(byte[] buffer, ref int offset) {
-	            int segments = 0;
+	        internal static bool TrySkipName(byte[] buffer, ref int offset) {
+	            int start = offset;
 	            while (true) {
 	                if (buffer == null || offset < 0 || offset >= buffer.Length) {
                     return false;
@@ -259,7 +288,8 @@ namespace DnsClientX {
                 }
 
                 offset += len;
-                if (++segments > MaxNameSegmentsToSkip) {
+                // The closing root label or a pointer still follows.
+                if (offset - start >= MaxNameLength) {
                     return false;
                 }
             }

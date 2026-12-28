@@ -30,7 +30,7 @@ namespace DnsClientX.Tests {
             Task<int[]> receive = ReceiveAsync();
             try {
                 var configuration = new Configuration("127.0.0.1", DnsRequestFormat.DnsOverUDP) {
-                    Port = port, TimeOut = 100
+                    Port = port, TimeOut = 100, UseDnsCookies = false
                 };
                 DnsResponse response = await DnsWireResolveUdp.ResolveWireFormatUdp(
                     "127.0.0.1", port, "example.com", DnsRecordType.A,
