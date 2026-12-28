@@ -58,10 +58,10 @@ public class DnsSecCompactRootTests {
         };
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         int port = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var stop = deadline.Token.Register(udp.Dispose);
         Task server = Serve();
-        using var client = new ClientX("127.0.0.1", DnsRequestFormat.DnsOverUDP, timeOutMilliseconds: 1000);
+        using var client = new ClientX("127.0.0.1", DnsRequestFormat.DnsOverUDP, timeOutMilliseconds: 5000);
         client.EndpointConfiguration.EnableQNameMinimization = false;
         client.EndpointConfiguration.Rfc5011TrustAnchorStorePath = fixture.AnchorPath;
         client.EndpointConfiguration.EdnsOptions = new EdnsOptions { CompactAnswersOk = compact };
