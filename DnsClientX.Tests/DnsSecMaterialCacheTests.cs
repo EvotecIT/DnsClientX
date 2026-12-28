@@ -59,7 +59,7 @@ public class DnsSecMaterialCacheTests {
     /// <summary>Reusing material never resets its receipt-based authenticated TTL.</summary>
     [Fact]
     public async Task ExpiredMaterialRequiresAnotherFetch() {
-        using var fixture = new DnsSecSignedFixture { MaterialTtl = 2 };
+        using var fixture = new DnsSecSignedFixture { MaterialTtl = 5 };
         using var cache = new DnsResponseCache();
         int lookups = 0;
         async Task Validate() {
@@ -77,7 +77,7 @@ public class DnsSecMaterialCacheTests {
         int first = lookups;
         await Validate();
         Assert.Equal(first, lookups);
-        await Task.Delay(2200);
+        await Task.Delay(5200);
         await Validate();
         Assert.Equal(first * 2, lookups);
     }

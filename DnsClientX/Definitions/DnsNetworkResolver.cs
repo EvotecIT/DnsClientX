@@ -60,7 +60,10 @@ public sealed class DnsNetworkResolver {
             .Select(id => Task.Factory.StartNew(() => RequestDhcpV4Option(id, DhcpV4Option), CancellationToken.None,
                 TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
         Task<byte[][]> all = Task.WhenAll(requests);
-        await Task.WhenAny(all, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
+        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)) {
+            await Task.WhenAny(all, Task.Delay(Timeout.Infinite, waiting.Token)).ConfigureAwait(false);
+            waiting.Cancel();
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return (await all.ConfigureAwait(false)).SelectMany(ParseDhcpV4).OrderBy(resolver => resolver.Priority).ToArray();
     }
@@ -194,6 +197,9 @@ public sealed class DnsNetworkResolver {
     }
 
     private static bool IsUsable(IPAddress address) {
+        if (address.IsIPv4MappedToIPv6) {
+            address = address.MapToIPv4();
+        }
         if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)) {
             return false;
         }

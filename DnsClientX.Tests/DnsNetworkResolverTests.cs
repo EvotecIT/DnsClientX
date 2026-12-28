@@ -75,8 +75,28 @@ public class DnsNetworkResolverTests {
         byte[] valid = V4(1, "0A000001", DohAndDot);
         for (int length = 0; length < valid.Length; length++) {
             Assert.Empty(DnsNetworkResolver.ParseDhcpV4(valid.Take(length).ToArray()));
-            DnsNetworkResolver.ParseDhcpV6(valid.Skip(2).Take(length).ToArray());
         }
+
+        byte[] nameOnly = Hex("0001 000D" + Name);
+        byte[] withAddress = nameOnly.Concat(Hex("0010 20010DB8000000000000000000000001")).ToArray();
+        valid = withAddress.Concat(Hex(Dot)).ToArray();
+        Assert.NotNull(DnsNetworkResolver.ParseDhcpV6(valid));
+        for (int length = 0; length < valid.Length; length++) {
+            // The parameters, or everything after the name, may be missing.
+            bool complete = length == nameOnly.Length || length == withAddress.Length;
+            Assert.Equal(complete, DnsNetworkResolver.ParseDhcpV6(valid.Take(length).ToArray()) != null);
+        }
+    }
+
+    /// <summary>An IPv4 address written as IPv6 follows the IPv4 rules.</summary>
+    [Theory]
+    [InlineData("E0000001", false)]
+    [InlineData("7F000001", false)]
+    [InlineData("0A000001", true)]
+    public void MappedAddressFollowsTheIpv4Rules(string address, bool usable) {
+        byte[] option = Hex("0001 000D" + Name + "0010 00000000000000000000FFFF" + address + Dot);
+
+        Assert.Equal(usable, DnsNetworkResolver.ParseDhcpV6(option) != null);
     }
 
     /// <summary>The connection goes to the advertised address and needs a certificate for the advertised name.</summary>
