@@ -31,6 +31,7 @@
 - Parallel TCP and TLS lookups are several times faster. Queries no longer wait for each other on a connection, and up to four connections are opened to a busy server.
 - A UDP lookup allocates about 13 KB instead of 79 KB, and parallel UDP lookups are about a quarter faster.
 - A TCP lookup allocates about half as much memory, and names are read and written with less work on every transport.
+- A lookup from the root servers asks for each referral only once. The addresses of name servers, aliases and DNSSEC keys are looked up from the closest zone already found.
 
 ### Requests with several names
 

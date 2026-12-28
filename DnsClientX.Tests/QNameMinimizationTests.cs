@@ -115,6 +115,127 @@ namespace DnsClientX.Tests {
             Assert.Equal("192.0.2.80", Assert.Single(response.Answers).DataRaw);
         }
 
+        /// <summary>The addresses of name servers are looked up from the closest zone already found, not from the root again.</summary>
+        [Fact]
+        public async Task TraceFromRoot_AsksOnceForEachReferral() {
+            DnsRootTrace trace = await TraceAsync("www.example.com", DnsRecordType.A, minimize: true, (_, name, type, query) => name switch {
+                "com" => Referral(query, "com", "ns.com"),
+                "net" => Referral(query, "net", "ns.net"),
+                "host.net" => Referral(query, "host.net", "ns.host.net"),
+                "example.com" => ReferralWithoutGlue(query, "example.com", "ns1.host.net", "ns2.host.net"),
+                _ when type == DnsRecordType.A => Address(query, name, new byte[] { 127, 0, 0, 1 }),
+                _ => NoData(query, name)
+            });
+
+            Assert.Equal("127.0.0.1", Assert.Single(trace.Response.Answers).DataRaw);
+            Assert.Equal(new[] {
+                (".", "com", DnsRecordType.NS),
+                ("com", "example.com", DnsRecordType.NS),
+                (".", "net", DnsRecordType.NS),
+                ("net", "host.net", DnsRecordType.NS),
+                ("host.net", "ns1.host.net", DnsRecordType.NS),
+                ("host.net", "ns1.host.net", DnsRecordType.A),
+                ("host.net", "ns1.host.net", DnsRecordType.NS),
+                ("host.net", "ns1.host.net", DnsRecordType.AAAA),
+                ("host.net", "ns2.host.net", DnsRecordType.NS),
+                ("host.net", "ns2.host.net", DnsRecordType.A),
+                ("host.net", "ns2.host.net", DnsRecordType.NS),
+                ("host.net", "ns2.host.net", DnsRecordType.AAAA),
+                ("example.com", "www.example.com", DnsRecordType.NS),
+                ("example.com", "www.example.com", DnsRecordType.A)
+            }, trace.Steps.Select(step => (step.Zone, step.Name, step.Type)));
+        }
+
+        /// <summary>The DS records of a known zone come from its parent, not from its own servers.</summary>
+        [Fact]
+        public async Task TraceFromRoot_AsksTheParentForDsOfAKnownZone() {
+            DnsRootTrace trace = await TraceAsync("alias.example.com", DnsRecordType.DS, minimize: true, (_, name, type, query) => name switch {
+                "com" => Referral(query, "com", "ns.com"),
+                "example.com" when type == DnsRecordType.NS => Referral(query, "example.com", "ns.example.com"),
+                "example.com" => Authoritative(query, name, DnsRecordType.DS, new byte[] { 0, 1, 13, 2, 1, 2, 3, 4 }),
+                _ => Authoritative(query, name, DnsRecordType.CNAME, Name("example.com"))
+            });
+
+            Assert.Contains(trace.Response.Answers, answer => answer.Type == DnsRecordType.DS);
+            Assert.Equal(new[] {
+                (".", "com", DnsRecordType.NS),
+                ("com", "example.com", DnsRecordType.NS),
+                ("example.com", "alias.example.com", DnsRecordType.DS),
+                ("com", "example.com", DnsRecordType.DS)
+            }, trace.Steps.Select(step => (step.Zone, step.Name, step.Type)));
+        }
+
+        /// <summary>When the servers of a known zone fail, the root is asked, and those servers are not asked again.</summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task TraceFromRoot_FallsBackToTheRoot(bool rootKnowsOtherServers) {
+            DnsRootTrace trace = await TraceAsync("www.example.com", DnsRecordType.A, minimize: false, (index, name, _, query) => index switch {
+                0 => Referral(query, "com", "ns.com"),
+                1 => Authoritative(query, name, DnsRecordType.CNAME, Name("www.other.com")),
+                2 => ServerFailure(query),
+                3 => Referral(query, rootKnowsOtherServers ? "other.com" : "com", "ns.com"),
+                _ => Address(query, name, new byte[] { 192, 0, 2, 80 })
+            });
+
+            var expected = new List<(string, string)> {
+                (".", "www.example.com"),
+                ("com", "www.example.com"),
+                ("com", "www.other.com"),
+                (".", "www.other.com")
+            };
+            if (rootKnowsOtherServers) {
+                expected.Add(("other.com", "www.other.com"));
+            }
+            Assert.Equal(expected, trace.Steps.Select(step => (step.Zone, step.Name)));
+            Assert.Equal(rootKnowsOtherServers ? DnsResponseCode.NoError : DnsResponseCode.ServerFailure, trace.Response.Status);
+        }
+
+        /// <summary>Servers that refer to a zone above their own do not become the servers of that zone for other names.</summary>
+        [Fact]
+        public async Task TraceFromRoot_DoesNotRememberReferralsOutsideTheZone() {
+            DnsRootTrace trace = await TraceAsync("a.sub.example.com", DnsRecordType.A, minimize: false, (index, name, _, query) => index switch {
+                0 => Referral(query, "sub.example.com", "ns.sub.example.com"),
+                1 => Referral(query, "com", "ns.sub.example.com"),
+                2 => Referral(query, "example.com", "ns.sub.example.com"),
+                3 => Authoritative(query, name, DnsRecordType.CNAME, Name("www.example.com")),
+                _ => Address(query, name, new byte[] { 192, 0, 2, 80 })
+            });
+
+            Assert.Equal(new[] {
+                (".", "a.sub.example.com"),
+                ("sub.example.com", "a.sub.example.com"),
+                ("com", "a.sub.example.com"),
+                ("example.com", "a.sub.example.com"),
+                (".", "www.example.com")
+            }, trace.Steps.Select(step => (step.Zone, step.Name)));
+        }
+
+        /// <summary>Traces a name against one loopback server that plays every name server.</summary>
+        private static async Task<DnsRootTrace> TraceAsync(string name, DnsRecordType type, bool minimize,
+            Func<int, string, DnsRecordType, byte[], byte[]> answer) {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+            Task responder = Task.Run(async () => {
+                for (int index = 0; ; index++) {
+                    UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
+                    (string queryName, DnsRecordType queryType) = ReadQuestion(received.Buffer);
+                    await SendAsync(server, answer(index, queryName, queryType, received.Buffer), received.RemoteEndPoint, timeout.Token);
+                }
+            }, timeout.Token);
+
+            using var client = new ClientX();
+            client.EndpointConfiguration.EnableQNameMinimization = minimize;
+            // A query that is sent again would change the order of the replies.
+            client.EndpointConfiguration.TimeOut = 10000;
+            DnsRootTrace trace = await client.TraceFromRootAsync(name, type, new[] { "127.0.0.1" },
+                port: port, cancellationToken: timeout.Token);
+            timeout.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => responder);
+            return trace;
+        }
+
         /// <summary>A glueless referral retains every name-server address and both address families before failover.</summary>
         [Fact]
         public async Task ResolveFromRoot_RetainsAllGluelessReferralAddresses() {
@@ -593,9 +714,12 @@ namespace DnsClientX.Tests {
             return output.ToArray();
         }
 
-        private static byte[] Address(byte[] query, string owner, byte[] address) {
+        private static byte[] Address(byte[] query, string owner, byte[] address) =>
+            Authoritative(query, owner, DnsRecordType.A, address);
+
+        private static byte[] Authoritative(byte[] query, string owner, DnsRecordType type, byte[] rdata) {
             using var output = HeaderAndQuestion(query, flags: 0x8400, answers: 1, authorities: 0, additional: 0);
-            Resource(output, owner, DnsRecordType.A, address);
+            Resource(output, owner, type, rdata);
             return output.ToArray();
         }
 
