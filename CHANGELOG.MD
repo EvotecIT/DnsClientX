@@ -24,12 +24,6 @@
 - JSON queries send the checking-disabled flag and the client subnet.
 - The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
 
-### Response cache
-
-- `ClientX.MaxStaleAge` allows an expired answer when no server can be reached. It is off by default, and such a response has `ResponseSource` set to `StaleCache`.
-- `ClientX.RefreshCacheEarly` looks up answers in frequent use again before they expire. It is off by default.
-- DNS over HTTPS with POST returns a failed response when it cannot connect, as GET does, instead of throwing `HttpRequestException`. Both are retried, also on .NET Framework.
-
 ### Requests with several names
 
 - A retry repeats only the names that failed and keeps the other answers.
@@ -43,6 +37,12 @@
 - DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
 - The first value of a repeated DNS-SD TXT key is used.
 - `DnsWireMessageParser.TryParseEdns` reads messages whose names have more than 50 labels.
+
+### Response cache
+
+- `ClientX.MaxStaleAge` allows an expired answer when no server can be reached. It is off by default, and such a response has `ResponseSource` set to `StaleCache`.
+- `ClientX.RefreshCacheEarly` looks up answers in frequent use again before they expire. It is off by default.
+- DNS over HTTPS with POST returns a failed response when it cannot connect, as GET does, instead of throwing `HttpRequestException`. Both are retried, also on .NET Framework.
 
 ### Security
 
