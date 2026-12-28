@@ -178,12 +178,21 @@ public sealed class ConnectionRecoveryTests {
 
         Task<DnsResponse> waiting = resolver.QueryAsync("next.example", DnsRecordType.A);
         answerCopy.TrySetResult(true);
-        await copyAnswered.Task;
+        await SignalAsync(copyAnswered.Task, waiting);
         Task whileOneIsLeft = Task.Delay(500);
         Assert.Same(whileOneIsLeft, await Task.WhenAny(next.Task, whileOneIsLeft));
         closeFirst.TrySetResult(true);
         Assert.Equal(DnsResponseCode.NoError, (await waiting).Status);
         Assert.True(next.Task.IsCompleted);
+    }
+
+    /// <summary>Waits for a server's signal, but fails when the query ends first or neither happens.</summary>
+    private static async Task SignalAsync(Task signal, Task query) {
+        Task first = await Task.WhenAny(signal, query, Task.Delay(TimeSpan.FromSeconds(15)));
+        if (first == query) {
+            await query;
+        }
+        Assert.Same(signal, first);
     }
 
     /// <summary>A slot covers every query its lookup left unanswered, not just the first one that ends.</summary>
@@ -251,9 +260,9 @@ public sealed class ConnectionRecoveryTests {
         await Query(warmUp, 20000);
         Task<byte[]> waitingReply = Query(waiting, 20000);
         Task<byte[]> wakeReply = Query(wake, 20000);
-        await bothSent.Task;
+        await SignalAsync(bothSent.Task, Task.WhenAny(waitingReply, wakeReply).Unwrap());
         Task<byte[]> repeatedReply = Query(repeated, 4000);
-        await copySent.Task;
+        await SignalAsync(copySent.Task, repeatedReply);
         answerWake.TrySetResult(true);
         await wakeReply;
         answerCopy.TrySetResult(true);

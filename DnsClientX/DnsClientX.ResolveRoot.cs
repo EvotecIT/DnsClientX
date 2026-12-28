@@ -11,7 +11,7 @@ namespace DnsClientX {
     /// </summary>
     public partial class ClientX {
         // A referral can name many servers without addresses, and each of those names can lead to another such
-        // referral (NXNSAttack, CVE-2020-12662). These limits keep one lookup from flooding other servers.
+        // referral (NXNSAttack, CVE-2020-12662). These limits keep one attempt from flooding other servers.
         private const int MaxRootQueries = 200;
         private const int MaxRootDnsSecQueries = 800;
         private const int MaxNameServersPerReferral = 5;
@@ -736,7 +736,7 @@ namespace DnsClientX {
             return response;
         }
 
-        /// <summary>Counts the queries of one lookup, including those for name-server addresses.</summary>
+        /// <summary>Counts the queries of one attempt, including those for name-server addresses.</summary>
         private sealed class RootWorkLimit {
             private readonly int _maximum;
             private int _sent;
