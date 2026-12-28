@@ -204,7 +204,7 @@ namespace DnsClientX.Tests {
                         "www.example.com" => ReferralWithoutGlue(received.Buffer, "example.com", "ns.a.test"),
                         "ns.a.test" when seen.Add((name, type)) => ReferralWithGlueForFirst(received.Buffer, "a.test",
                             "ns0.test", "ns1.test", "ns2.test", "ns3.test", "ns4.test", "ns5.test", "ns6.test"),
-                        "ns.a.test" => Refused(received.Buffer),
+                        "ns.a.test" => ServerFailure(received.Buffer),
                         _ => NoData(received.Buffer, "test")
                     };
                     await SendAsync(server, response, received.RemoteEndPoint, timeout.Token);
@@ -219,6 +219,35 @@ namespace DnsClientX.Tests {
             Assert.Contains("limit of name-server lookups for example.com", response.Error, StringComparison.Ordinal);
             timeout.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => responder);
+        }
+
+        /// <summary>A failure after the lookup limit was reached is not retried, which would repeat the same lookups.</summary>
+        [Fact]
+        public async Task ResolveFromRoot_DoesNotRetryAfterTheLookupLimit() {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+            Task responder = Task.Run(async () => {
+                for (int index = 0; index < 12; index++) {
+                    UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
+                    byte[] response = index == 0
+                        ? ReferralWithGlueForFirst(received.Buffer, "example.com",
+                            "ns0.test", "ns1.test", "ns2.test", "ns3.test", "ns4.test", "ns5.test", "ns6.test")
+                        : ReadQuestion(received.Buffer).Name == "www.example.com"
+                            ? ServerFailure(received.Buffer)
+                            : NoData(received.Buffer, "test");
+                    await SendAsync(server, response, received.RemoteEndPoint, timeout.Token);
+                }
+            }, timeout.Token);
+
+            using var client = new ClientX();
+            client.EndpointConfiguration.EnableQNameMinimization = false;
+            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+                new[] { "127.0.0.1" }, maxHops: 10, port: port, cancellationToken: timeout.Token);
+            await responder;
+
+            Assert.Equal(DnsResponseCode.ServerFailure, response.Status);
+            Assert.False(DnsQueryDiagnostics.IsTransient(response));
         }
 
         /// <summary>Servers that never answer cannot hold one lookup longer than its time limit.</summary>
@@ -369,8 +398,8 @@ namespace DnsClientX.Tests {
             return output.ToArray();
         }
 
-        private static byte[] Refused(byte[] query) {
-            using var output = HeaderAndQuestion(query, flags: 0x8005, answers: 0, authorities: 0, additional: 0);
+        private static byte[] ServerFailure(byte[] query) {
+            using var output = HeaderAndQuestion(query, flags: 0x8002, answers: 0, authorities: 0, additional: 0);
             return output.ToArray();
         }
 

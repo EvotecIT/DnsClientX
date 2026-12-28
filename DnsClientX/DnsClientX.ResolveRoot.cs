@@ -393,12 +393,11 @@ namespace DnsClientX {
                     }
 
                     if (referral == null) {
-                        state.FailedWithServersLeftOut |= lookupsLimited;
-                        if (rejectedNonAuthoritativeTerminal) {
-                            return CreateRootFailure(name, type,
-                                "Iterative resolution rejected a non-authoritative terminal response.");
-                        }
-                        return lastResponse ?? CreateRootFailure(name, type, "No authoritative server returned a usable response.");
+                        DnsResponse failure = rejectedNonAuthoritativeTerminal
+                            ? CreateRootFailure(name, type, "Iterative resolution rejected a non-authoritative terminal response.")
+                            : lastResponse ?? CreateRootFailure(name, type, "No authoritative server returned a usable response.");
+                        failure.ResolutionLimitReached |= lookupsLimited;
+                        return failure;
                     }
 
                     state.Hops++;
@@ -421,8 +420,9 @@ namespace DnsClientX {
                     currentBailiwick = referral.Zone;
                 }
 
-                state.FailedWithServersLeftOut |= lookupsLimited;
-                return lastResponse ?? CreateRootFailure(name, type, "The iterative resolution hop limit was reached.");
+                DnsResponse unfinished = lastResponse ?? CreateRootFailure(name, type, "The iterative resolution hop limit was reached.");
+                unfinished.ResolutionLimitReached |= lookupsLimited;
+                return unfinished;
             } finally {
                 state.ActiveQueries.Remove($"{name}|{type}");
             }
@@ -490,7 +490,7 @@ namespace DnsClientX {
                             state.RootServers,
                             addressState,
                             cancellationToken).ConfigureAwait(false);
-                        lookupLimited |= addressResponse.ResolutionLimitReached || addressState.FailedWithServersLeftOut;
+                        lookupLimited |= addressResponse.ResolutionLimitReached;
                         foreach (DnsAnswer answer in addressResponse.Answers ?? Array.Empty<DnsAnswer>()) {
                             if (answer.Type == addressType
                                 && answer.Name.TrimEnd('.').Equals(nameServer, StringComparison.OrdinalIgnoreCase)
@@ -747,9 +747,6 @@ namespace DnsClientX {
         }
 
         private sealed class RootResolutionState {
-            /// <summary>Whether a lookup failed although some name servers were not looked up because of a limit.</summary>
-            internal bool FailedWithServersLeftOut { get; set; }
-
             internal RootResolutionState(
                 string[] rootServers,
                 int maxHops,
