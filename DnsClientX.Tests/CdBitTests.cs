@@ -88,7 +88,7 @@ namespace DnsClientX.Tests {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var udpTask = RunUdpServerAsync(udp, cts.Token);
             try {
-                var config = new Configuration("127.0.0.1", DnsRequestFormat.DnsOverUDP) { Port = port, CheckingDisabled = true };
+                var config = new Configuration("127.0.0.1", DnsRequestFormat.DnsOverUDP) { Port = port, CheckingDisabled = true, UseDnsCookies = false };
                 DnsResponse response = await DnsWireResolveUdp.ResolveWireFormatUdp(
                     "127.0.0.1",
                     port,

@@ -258,9 +258,9 @@ namespace DnsClientX.Tests {
 
             UdpServer discoveryServer = RunDiscoveryServerAsync(query => {
                 (ushort id, string questionName, DnsRecordType questionType) = ParseQuestion(query);
-                Assert.Equal("example.com", questionName);
+                Assert.Equal("example.com", questionName, ignoreCase: true);
                 Assert.Equal(DnsRecordType.NS, questionType);
-                return BuildNsResponse(id, "example.com", ("ns1.example.com", "127.0.0.1"));
+                return BuildNsResponse(id, questionName, ("ns1.example.com", "127.0.0.1"));
             }, cts.Token);
 
             RecursiveZoneTransferResult result = await ResolverZoneTransferWorkflow.RunRecursiveAsync(

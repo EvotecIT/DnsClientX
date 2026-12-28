@@ -29,7 +29,7 @@ namespace DnsClientX.Tests {
 #if NET5_0_OR_GREATER
             UdpReceiveResult result = await udp.ReceiveAsync(token);
             observe?.Invoke(result.Buffer);
-            response = (byte[])response.Clone();
+            response = TestUtilities.RepeatQueryName(result.Buffer, (byte[])response.Clone());
             response[0] = result.Buffer[0];
             response[1] = result.Buffer[1];
             await udp.SendAsync(response, result.RemoteEndPoint, token);
@@ -41,7 +41,7 @@ namespace DnsClientX.Tests {
             }
             UdpReceiveResult result = receiveTask.Result;
             observe?.Invoke(result.Buffer);
-            response = (byte[])response.Clone();
+            response = TestUtilities.RepeatQueryName(result.Buffer, (byte[])response.Clone());
             response[0] = result.Buffer[0];
             response[1] = result.Buffer[1];
             await udp.SendAsync(response, response.Length, result.RemoteEndPoint);
@@ -351,7 +351,7 @@ namespace DnsClientX.Tests {
                 int exitCode = await InvokeCliAsync("--format", "raw", "--question", "--answer", "1.1.1.1");
 
                 Assert.Equal(0, exitCode);
-                Assert.Equal("1.1.1.1.in-addr.arpa", receivedQuestionName);
+                Assert.Equal("1.1.1.1.in-addr.arpa", receivedQuestionName, ignoreCase: true);
                 Assert.Equal(DnsRecordType.PTR, receivedQuestionType);
 
                 string text = output.ToString();

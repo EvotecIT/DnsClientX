@@ -44,6 +44,8 @@ public partial class ClientX {
             Port = original.Port,
             TimeOut = original.TimeOut,
             UseTcpFallback = original.UseTcpFallback,
+            UseDnsCookies = original.UseDnsCookies,
+            RandomizeQueryNameCase = original.RandomizeQueryNameCase,
             LocalEndPoint = original.LocalEndPoint,
             WaitForCanceledStreamQueryDrain = true
         };

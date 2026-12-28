@@ -171,7 +171,7 @@ public sealed class BootstrapResolverTests : IDisposable {
             var reader = new DnsWireReader(query, 12);
             string name = reader.ReadName();
             ushort type = reader.ReadUInt16();
-            bool bootstrap = name.StartsWith("endpoint.bootstrap.", StringComparison.Ordinal);
+            bool bootstrap = name.StartsWith("endpoint.bootstrap.", StringComparison.OrdinalIgnoreCase);
             if (bootstrap) {
                 BootstrapQueries++;
                 Entered.TrySetResult(true);
@@ -190,8 +190,8 @@ public sealed class BootstrapResolverTests : IDisposable {
             }
             WriteAddress(output, new byte[] { 0xc0, 0x0c }, type, address);
             if (Nsid != null) {
-                // The request OPT ends with the zero-length NSID option (code 3).
-                SawNsidRequest = query.Length >= question.Length + 15 && query[^4] == 0 && query[^3] == 3 && query[^2] == 0 && query[^1] == 0;
+                // The request carries the NSID option (code 3) with no data.
+                SawNsidRequest = DnsWireMessageParser.TryReadEdnsOption(query, 3, out byte[]? requested) && requested!.Length == 0;
                 output.Write(new byte[] { 0, 0, 41, 16, 0, 0, 0, 0, 0, 0, (byte)(Nsid.Length + 4), 0, 3, 0, (byte)Nsid.Length });
                 output.Write(Nsid);
             }

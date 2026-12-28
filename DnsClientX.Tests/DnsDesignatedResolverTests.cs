@@ -24,7 +24,7 @@ public class DnsDesignatedResolverTests {
             for (int index = 0; index < 2; index++) {
                 UdpReceiveResult query = await TestUtilities.ReceiveUdpAsync(server.Client);
                 Assert.True(DnsWireMessageParser.TryParseQuestion(query.Buffer, 0, out DnsWireQuestionInfo question));
-                names.Add(question.Name.TrimEnd('.'));
+                names.Add(question.Name.TrimEnd('.').ToLowerInvariant());
                 Assert.Equal((ushort)DnsRecordType.SVCB, question.Type);
                 var answer = index == 0 ? DnsDiscoveryTestWire.Svcb("_dns.resolver.arpa", 0, "_dns.alias.example", ttl: 5) : DnsDiscoveryTestWire.Svcb("_dns.alias.example", 1, "resolver.example", "h2", 8443, "/q{?dns}", IPAddress.Parse("192.0.2.10"), ttl: 60);
                 byte[] response = DnsDiscoveryTestWire.Response(query.Buffer, answer);
