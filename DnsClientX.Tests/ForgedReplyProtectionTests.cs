@@ -621,13 +621,15 @@ public class ForgedReplyProtectionTests {
     }
 
     private static TcpListener ListenOnPortFreeForUdp() {
+        // Windows reserves whole ranges of neighboring ports, which the system would try one after the other.
+        var random = new Random(Guid.NewGuid().GetHashCode());
         for (int attempt = 1; ; attempt++) {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
+            var listener = new TcpListener(IPAddress.Loopback, random.Next(20000, 60000));
             try {
+                listener.Start();
                 new UdpClient((IPEndPoint)listener.LocalEndpoint).Dispose();
                 return listener;
-            } catch (SocketException) when (attempt < 10) {
+            } catch (SocketException) when (attempt < 100) {
                 listener.Stop();
             }
         }

@@ -11,7 +11,7 @@ if (-not $PSBoundParameters.ContainsKey('TestsPath')) {
 }
 $manifest = Get-Item -LiteralPath $ModulePath
 $module = Import-Module $manifest.FullName -Force -PassThru
-$required = @('Resolve-Dns', 'Find-DnsService', 'Get-DnsService', 'Receive-DnsService', 'Get-DnsDesignatedResolver', 'Get-DnsTransportCapability', 'Invoke-DnsUpdate', 'Test-DnsHealth', 'Compare-DnsResolverSnapshot', 'Get-DnsQueryExplanation', 'Get-DnsCache', 'Clear-DnsCache')
+$required = @('Resolve-Dns', 'Find-DnsService', 'Get-DnsService', 'Receive-DnsService', 'Get-DnsDesignatedResolver', 'Trace-Dns', 'Get-DnsTransportCapability', 'Invoke-DnsUpdate', 'Test-DnsHealth', 'Compare-DnsResolverSnapshot', 'Get-DnsQueryExplanation', 'Get-DnsCache', 'Clear-DnsCache')
 foreach ($name in $required) {
     if (-not $module.ExportedCommands.ContainsKey($name)) { throw "Packaged module does not export $name." }
 }

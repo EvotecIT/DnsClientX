@@ -10962,4 +10962,434 @@ specified. When false, returns simple TXT records.</maml:para>
     </command:examples>
     <command:relatedLinks />
   </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10" xmlns:MSHelp="http://msdn.microsoft.com/mshelp" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10">
+    <command:details>
+      <command:name>Trace-Dns</command:name>
+      <command:verb>Trace</command:verb>
+      <command:noun>Dns</command:noun>
+      <maml:description>
+        <maml:para>Follows a name from the root DNS servers to its answer and shows every query.</maml:para>
+        <maml:para>Asks the root servers first and follows each referral, as a recursive resolver does without its cache.&#xD;
+Every query is returned with the server, its reply and the time it took, so a broken delegation or a silent name server is&#xD;
+easy to find. A lookup that fails still returns its queries. DNS over UDP port 53 to the internet must be allowed.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Follows a name from the root DNS servers to its answer and shows every query.</maml:para>
+      <maml:para>Asks the root servers first and follows each referral, as a recursive resolver does without its cache.&#xD;
+Every query is returned with the server, its reply and the time it took, so a broken delegation or a silent name server is&#xD;
+easy to find. A lookup that fails still returns its queries. DNS over UDP port 53 to the internet must be allowed.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem parameterSetName="__AllParameterSets">
+        <maml:name>Trace-Dns</maml:name>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>FullResponse</maml:name>
+          <maml:description>
+            <maml:para>Return one object with the final response and all queries for each name.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="true" variableLength="true" globbing="false" pipelineInput="True (ByValue, ByPropertyName)" position="0" aliases="none">
+          <maml:name>Name</maml:name>
+          <maml:description>
+            <maml:para>Names to trace.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true" variableLength="false">String[]</command:parameterValue>
+          <dev:type>
+            <maml:name>String[]</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>Port</maml:name>
+          <maml:description>
+            <maml:para>Port of every server.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>Int32</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>SendFullName</maml:name>
+          <maml:description>
+            <maml:para>Ask every server for the full name. By default a server sees only the part it needs.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>Server</maml:name>
+          <maml:description>
+            <maml:para>Servers to start from instead of the root servers, for example in an isolated network.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">IPAddress[]</command:parameterValue>
+          <dev:type>
+            <maml:name>IPAddress[]</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>TimeOut</maml:name>
+          <maml:description>
+            <maml:para>Timeout for each server, in milliseconds.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>Int32</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="1" aliases="none">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>Record type to trace.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">DnsRecordType</command:parameterValue>
+          <command:parameterValueGroup>
+            <command:parameterValue required="false" variableLength="false">Reserved</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">A</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NS</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MD</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MF</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">CNAME</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SOA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MB</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MG</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MR</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NULL</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">WKS</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">PTR</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">HINFO</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MINFO</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MX</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">TXT</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">RP</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">AFSDB</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">X25</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">ISDN</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">RT</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NSAP</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NSAP_PTR</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SIG</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">PX</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">AAAA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">LOC</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NXT</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SRV</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">ATMA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NAPTR</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">KX</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">CERT</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">A6</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">DNAME</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SINK</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">OPT</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">APL</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">DS</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SSHFP</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">IPSECKEY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">RRSIG</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NSEC</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">DNSKEY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">DHCID</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NSEC3</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NSEC3PARAM</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">TLSA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SMIMEA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">HIP</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NINFO</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">RKEY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">TALINK</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">CDS</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">CDNSKEY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">OPENPGPKEY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">CSYNC</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">ZONEMD</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SVCB</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">HTTPS</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">SPF</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">LP</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">NXNAME</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">TKEY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">TSIG</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">IXFR</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">AXFR</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MAILB</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">MAILA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">ANY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">URI</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">CAA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">AVC</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">DOA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">AMTRELAY</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">RESINFO</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">TA</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">DLV</command:parameterValue>
+          </command:parameterValueGroup>
+          <dev:type>
+            <maml:name>DnsRecordType</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>ValidateDnsSec</maml:name>
+          <maml:description>
+            <maml:para>Also validate the answer with DNSSEC and return the queries for that.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>FullResponse</maml:name>
+        <maml:description>
+          <maml:para>Return one object with the final response and all queries for each name.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="true" variableLength="true" globbing="false" pipelineInput="True (ByValue, ByPropertyName)" position="0" aliases="none">
+        <maml:name>Name</maml:name>
+        <maml:description>
+          <maml:para>Names to trace.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true" variableLength="false">String[]</command:parameterValue>
+        <dev:type>
+          <maml:name>String[]</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>Port</maml:name>
+        <maml:description>
+          <maml:para>Port of every server.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>Int32</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>SendFullName</maml:name>
+        <maml:description>
+          <maml:para>Ask every server for the full name. By default a server sees only the part it needs.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>Server</maml:name>
+        <maml:description>
+          <maml:para>Servers to start from instead of the root servers, for example in an isolated network.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">IPAddress[]</command:parameterValue>
+        <dev:type>
+          <maml:name>IPAddress[]</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>TimeOut</maml:name>
+        <maml:description>
+          <maml:para>Timeout for each server, in milliseconds.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>Int32</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="1" aliases="none">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>Record type to trace.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">DnsRecordType</command:parameterValue>
+        <command:parameterValueGroup>
+          <command:parameterValue required="false" variableLength="false">Reserved</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">A</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NS</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MD</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MF</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">CNAME</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SOA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MB</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MG</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MR</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NULL</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">WKS</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">PTR</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">HINFO</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MINFO</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MX</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">TXT</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">RP</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">AFSDB</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">X25</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">ISDN</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">RT</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NSAP</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NSAP_PTR</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SIG</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">PX</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">AAAA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">LOC</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NXT</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SRV</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">ATMA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NAPTR</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">KX</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">CERT</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">A6</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">DNAME</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SINK</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">OPT</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">APL</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">DS</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SSHFP</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">IPSECKEY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">RRSIG</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NSEC</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">DNSKEY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">DHCID</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NSEC3</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NSEC3PARAM</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">TLSA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SMIMEA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">HIP</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NINFO</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">RKEY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">TALINK</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">CDS</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">CDNSKEY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">OPENPGPKEY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">CSYNC</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">ZONEMD</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SVCB</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">HTTPS</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">SPF</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">LP</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">NXNAME</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">TKEY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">TSIG</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">IXFR</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">AXFR</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MAILB</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">MAILA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">ANY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">URI</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">CAA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">AVC</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">DOA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">AMTRELAY</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">RESINFO</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">TA</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">DLV</command:parameterValue>
+        </command:parameterValueGroup>
+        <dev:type>
+          <maml:name>DnsRecordType</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>ValidateDnsSec</maml:name>
+        <maml:description>
+          <maml:para>Also validate the answer with DNSSEC and return the queries for that.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+    </command:parameters>
+    <command:inputTypes>
+      <command:inputType>
+        <dev:type>
+          <maml:name>System.String[]</maml:name>
+        </dev:type>
+      </command:inputType>
+    </command:inputTypes>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>DnsClientX.DnsRootTraceStep</maml:name>
+        </dev:type>
+      </command:returnValue>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>DnsClientX.DnsRootTrace</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <maml:alertSet>
+      <maml:alert>
+        <maml:para></maml:para>
+      </maml:alert>
+    </maml:alertSet>
+    <command:examples>
+      <command:example>
+        <maml:title>EXAMPLE 1</maml:title>
+        <dev:code>Trace-Dns -Name www.example.com</dev:code>
+        <dev:remarks>
+          <maml:para>Show the way from the root to a name.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>EXAMPLE 2</maml:title>
+        <dev:code>Trace-Dns -Name example.com -Type MX | Where-Object Outcome -in NoReply, Rejected | Select-Object Zone, Server, Status, Error</dev:code>
+        <dev:remarks>
+          <maml:para>List the servers that gave no usable reply.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>EXAMPLE 3</maml:title>
+        <dev:code>$trace = Trace-Dns -Name example.com -ValidateDnsSec -FullResponse&#xD;
+            $trace.Response.DnsSecValidationStatus&#xD;
+            $trace.Steps</dev:code>
+        <dev:remarks>
+          <maml:para>Get the final response together with the queries.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+    <command:relatedLinks />
+  </command:command>
 </helpItems>

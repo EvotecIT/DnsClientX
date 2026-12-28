@@ -23,6 +23,7 @@
 - An alias from a signed wildcard to a missing record in an unsigned zone is `Insecure` instead of `Bogus`.
 - Zones signed with ECDSA are validated in Windows PowerShell 5.1, on .NET Framework and in the .NET Standard build without the optional signature package. Before, they were `Indeterminate`.
 - JSON queries send the checking-disabled flag and the client subnet.
+- `TraceFromRootAsync` and `Trace-Dns` follow a name from the root servers to its answer and return every query with its server, reply and time, also when the lookup fails.
 - The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
 
 ### Performance

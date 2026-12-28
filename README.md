@@ -1330,6 +1330,21 @@ client.EndpointConfiguration.IterativeMaxHops = 40;
 var response = await client.Resolve("www.sidn.nl", validateDnsSec: true, typedRecords: true);
 ```
 
+`TraceFromRootAsync` returns the same result with every query on the way: the server, its reply, the time it took and what it led to. A lookup that fails returns its queries as well, so a broken delegation or a silent name server is easy to find.
+
+```csharp
+using var client = new ClientX(DnsEndpoint.RootServer);
+DnsRootTrace trace = await client.TraceFromRootAsync("www.example.com");
+foreach (DnsRootTraceStep step in trace.Steps) {
+    Console.WriteLine($"{step.Zone} {step.Server} {step.Outcome} {step.Duration.TotalMilliseconds:0} ms");
+}
+Console.WriteLine(trace.Response.Status);
+```
+
+```powershell
+Trace-Dns -Name www.example.com
+```
+
 When an alias crosses authoritative packets or zones, each wire response is validated separately. DnsClientX does not combine signatures and RDATA offsets from different DNS messages or claim that an incomplete alias chain is secure.
 
 ### Performance and Reliability Features
