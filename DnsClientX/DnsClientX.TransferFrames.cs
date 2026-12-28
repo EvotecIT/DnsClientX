@@ -18,7 +18,7 @@ namespace DnsClientX {
             Configuration configuration, ushort transactionId, byte[]? requestMac,
             [EnumeratorCancellation] CancellationToken cancellationToken) {
             using var verifier = configuration.TsigKey == null ? null
-                : new DnsTsig.TransferVerifier(configuration.TsigKey, transactionId, requestMac!);
+                : new DnsTsig.TransferVerifier(configuration.TsigKey!, transactionId, requestMac!);
             var pending = new List<TransferFrame>();
             var lengthBuffer = new byte[2];
             int messageCount = 0;

@@ -77,6 +77,10 @@ namespace DnsClientX {
                 client.EndpointConfiguration.TsigKey = options.TsigKey;
             }
 
+            if (options.GssTsig != null) {
+                client.EndpointConfiguration.GssTsig = options.GssTsig;
+            }
+
             if (options.ForceDohWirePost &&
                 (client.EndpointConfiguration.RequestFormat == DnsRequestFormat.DnsOverHttps ||
                  client.EndpointConfiguration.RequestFormat == DnsRequestFormat.DnsOverHttpsPOST ||

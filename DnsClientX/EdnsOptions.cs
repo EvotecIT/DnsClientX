@@ -14,9 +14,9 @@ namespace DnsClientX {
         public bool CompactAnswersOk { get; set; } = true;
 
         /// <summary>
-        /// Gets or sets the UDP buffer size used for EDNS queries.
+        /// Gets or sets the UDP buffer size used for EDNS queries. The default of 1232 bytes avoids IP fragmentation.
         /// </summary>
-        public int UdpBufferSize { get; set; } = 4096;
+        public int UdpBufferSize { get; set; } = Configuration.DefaultEdnsUdpBufferSize;
 
         /// <summary>
         /// Gets or sets the EDNS Client Subnet (ECS) in CIDR notation.
@@ -24,12 +24,12 @@ namespace DnsClientX {
         public EdnsClientSubnetOption? Subnet { get; set; }
 
         /// <summary>
-        /// Gets or sets the EDNS padding length in bytes.
+        /// Gets or sets the EDNS padding length in bytes. When set, it replaces the automatic padding of encrypted queries.
         /// </summary>
         public int PaddingLength { get; set; }
 
         /// <summary>
-        /// Gets or sets the EDNS cookie payload.
+        /// Gets or sets the EDNS cookie payload. When set, it is sent as given and automatic DNS cookies are not used.
         /// </summary>
         public byte[]? Cookie { get; set; }
 

@@ -30,19 +30,19 @@ namespace DnsClientX {
         private const ushort ClassAny = 255;
 
         internal static DnsUpdateRequestMessage CreateAddMessage(string zone, string name, DnsRecordType type,
-            string data, int ttl, TsigKey? key = null) =>
+            string data, int ttl, DnsTsigAuthenticator? key = null) =>
             Create(zone, name, type, ClassIn, checked((uint)ttl), BuildRdata(type, data), key);
 
         internal static DnsUpdateRequestMessage CreateDeleteRrsetMessage(string zone, string name,
-            DnsRecordType type, TsigKey? key = null) =>
+            DnsRecordType type, DnsTsigAuthenticator? key = null) =>
             Create(zone, name, type, ClassAny, 0, Array.Empty<byte>(), key);
 
         internal static DnsUpdateRequestMessage CreateDeleteValueMessage(string zone, string name,
-            DnsRecordType type, string data, TsigKey? key = null) =>
+            DnsRecordType type, string data, DnsTsigAuthenticator? key = null) =>
             Create(zone, name, type, ClassNone, 0, BuildRdata(type, data), key);
 
         private static DnsUpdateRequestMessage Create(string zone, string name, DnsRecordType type,
-            ushort recordClass, uint ttl, byte[] rdata, TsigKey? key) {
+            ushort recordClass, uint ttl, byte[] rdata, DnsTsigAuthenticator? key) {
             ValidateRecordType(type);
             return SerializeEntries(zone, Array.Empty<UpdateEntry>(),
                 new[] { new UpdateEntry(name, type, recordClass, ttl, rdata) }, key);

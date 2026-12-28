@@ -109,6 +109,7 @@ public class LookupReliabilityTests {
         using var first = new Server((_, _) => Interlocked.Increment(ref silent));
         using var second = new Server((query, send) => send(Answer(query)), IPAddress.IPv6Loopback, first.Port);
         using ClientX client = first.CreateClient(300);
+        client.EndpointConfiguration.UseDnsCookies = false; // Each attempt is one packet.
         ((List<string>)client.EndpointConfiguration.Hostnames).Add("::1");
         Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("one.example", DnsRecordType.A, retryDelayMs: 1)).Status);
         Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("two.example", DnsRecordType.A, retryOnTransient: false)).Status);

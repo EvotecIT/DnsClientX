@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 
 namespace DnsClientX {
     internal readonly struct DnsTsigSignedMessage {
@@ -18,28 +17,28 @@ namespace DnsClientX {
         private const ushort AnyClass = 255;
         internal static Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
 
-        internal static DnsTsigSignedMessage Sign(byte[] unsignedMessage, ushort originalId, TsigKey key, ushort fudge = 300) {
+        internal static DnsTsigSignedMessage Sign(byte[] unsignedMessage, ushort originalId, DnsTsigAuthenticator key, ushort fudge = 300) {
             if (unsignedMessage == null) throw new ArgumentNullException(nameof(unsignedMessage));
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (unsignedMessage.Length < 12) throw new DnsClientException("A DNS message must contain a complete header before TSIG can be applied.");
             if (ReadUInt16(unsignedMessage, 10) != 0) throw new DnsClientException("TSIG signing requires a message without existing additional records.");
 
             ulong time = checked((ulong)UtcNow().ToUnixTimeSeconds());
-            string algorithmName = AlgorithmName(key.Algorithm);
+            string algorithmName = key.AlgorithmName;
             byte[] variables = BuildVariables(key.Name, algorithmName, time, fudge, 0, Array.Empty<byte>());
-            byte[] mac = ComputeMac(key, Combine(unsignedMessage, variables));
+            byte[] mac = key.Sign(Combine(unsignedMessage, variables));
 
             return Append(unsignedMessage, originalId, key, algorithmName, time, fudge, mac);
         }
 
-        internal static DnsTsigSignedMessage SignResponse(byte[] unsignedResponse, ushort originalId, TsigKey key,
+        internal static DnsTsigSignedMessage SignResponse(byte[] unsignedResponse, ushort originalId, DnsTsigAuthenticator key,
             byte[] requestMac, ushort fudge = 300) {
             if (unsignedResponse == null) throw new ArgumentNullException(nameof(unsignedResponse));
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (requestMac == null || requestMac.Length == 0) throw new ArgumentException("A request MAC is required for a TSIG response.", nameof(requestMac));
             if (unsignedResponse.Length < 12 || ReadUInt16(unsignedResponse, 10) != 0) throw new DnsClientException("TSIG signing requires a response without existing additional records.");
             ulong time = checked((ulong)UtcNow().ToUnixTimeSeconds());
-            string algorithmName = AlgorithmName(key.Algorithm);
+            string algorithmName = key.AlgorithmName;
             byte[] variables = BuildVariables(key.Name, algorithmName, time, fudge, 0, Array.Empty<byte>());
             byte[] macMessage = (byte[])unsignedResponse.Clone();
             WriteUInt16(macMessage, 0, originalId);
@@ -48,11 +47,11 @@ namespace DnsClientX {
             input.Write(requestMac, 0, requestMac.Length);
             input.Write(macMessage, 0, macMessage.Length);
             input.Write(variables, 0, variables.Length);
-            byte[] mac = ComputeMac(key, input.ToArray());
+            byte[] mac = key.Sign(input.ToArray());
             return Append(unsignedResponse, originalId, key, algorithmName, time, fudge, mac);
         }
 
-        private static DnsTsigSignedMessage Append(byte[] unsignedMessage, ushort originalId, TsigKey key,
+        private static DnsTsigSignedMessage Append(byte[] unsignedMessage, ushort originalId, DnsTsigAuthenticator key,
             string algorithmName, ulong time, ushort fudge, byte[] mac) {
 
             using var output = new MemoryStream();
@@ -78,19 +77,21 @@ namespace DnsClientX {
             return new DnsTsigSignedMessage(output.ToArray(), mac);
         }
 
-        internal static void VerifyResponse(byte[] response, ushort expectedId, TsigKey key, byte[] requestMac) {
+        internal static void VerifyResponse(byte[] response, ushort expectedId, DnsTsigAuthenticator key, byte[] requestMac) {
             ParsedTsig parsed = ParseResponse(response, expectedId, key)
-                ?? throw new DnsClientException("The authenticated DNS response is missing TSIG.");
+                ?? throw new DnsClientException($"The authenticated DNS response is missing TSIG. Its unverified status is {(DnsResponseCode)(response[3] & 0xF)}.");
             using var input = new MemoryStream();
-            WriteUInt16(input, checked((ushort)requestMac.Length));
-            input.Write(requestMac, 0, requestMac.Length);
+            if (requestMac.Length > 0) {
+                WriteUInt16(input, checked((ushort)requestMac.Length));
+                input.Write(requestMac, 0, requestMac.Length);
+            }
             input.Write(parsed.UnsignedMessage, 0, parsed.UnsignedMessage.Length);
             byte[] variables = BuildVariables(key.Name, parsed.Algorithm, parsed.Time, parsed.Fudge, parsed.Error, parsed.Other);
             input.Write(variables, 0, variables.Length);
-            ValidateMac(ComputeMac(key, input.ToArray()), parsed, requestMac.Length);
+            ValidateMac(key, input.ToArray(), parsed, requestMac.Length);
         }
 
-        private static ParsedTsig? ParseResponse(byte[] response, ushort expectedId, TsigKey key) {
+        private static ParsedTsig? ParseResponse(byte[] response, ushort expectedId, DnsTsigAuthenticator key) {
             if (response == null || response.Length < 12) throw new DnsClientException("The TSIG response is truncated.");
             ushort additionalCount = ReadUInt16(response, 10);
 
@@ -144,7 +145,7 @@ namespace DnsClientX {
             ushort error = tsig.ReadUInt16();
             byte[] other = tsig.ReadBytes(tsig.ReadUInt16());
             if (!tsig.IsAtEnd) throw new DnsClientException("TSIG RDATA contains trailing bytes.");
-            if (!string.Equals(DnsWireNameCodec.Canonical(algorithm), DnsWireNameCodec.Canonical(AlgorithmName(key.Algorithm)), StringComparison.Ordinal)) {
+            if (!string.Equals(DnsWireNameCodec.Canonical(algorithm), DnsWireNameCodec.Canonical(key.AlgorithmName), StringComparison.Ordinal)) {
                 throw new DnsClientException("The TSIG response uses a different HMAC algorithm.");
             }
             if (originalId != expectedId) throw new DnsClientException("The TSIG original transaction ID does not match the request.");
@@ -159,12 +160,28 @@ namespace DnsClientX {
             return new ParsedTsig(messageWithoutTsig, algorithm, time, fudge, responseMac, error, other);
         }
 
-        private static void ValidateMac(byte[] expected, ParsedTsig parsed, int priorMacLength) {
-            if (parsed.Mac.Length < priorMacLength || !FixedTimeEquals(expected, parsed.Mac)) {
+        private static void ValidateMac(DnsTsigAuthenticator key, byte[] value, ParsedTsig parsed, int priorMacLength) {
+            // A server that cannot check the request reports it without a signature (RFC 8945, section 5.2).
+            if (parsed.Mac.Length == 0 && parsed.Error != 0) {
+                throw new DnsClientException($"The DNS server rejected the signature with {ErrorName(parsed.Error)}. This reply is not signed.");
+            }
+            if (!key.Verify(value, parsed.Mac, priorMacLength)) {
                 throw new DnsClientException("The TSIG response MAC is invalid or shorter than the preceding MAC.");
             }
-            if (parsed.Error != 0) throw new DnsClientException($"The DNS server returned authenticated TSIG error {parsed.Error}.");
+            if (parsed.Error != 0) throw new DnsClientException($"The DNS server returned authenticated TSIG error {ErrorName(parsed.Error)}.");
         }
+
+        /// <summary>Names an error of a TSIG or TKEY record. Some numbers mean something else as a response code.</summary>
+        internal static string ErrorName(ushort error) => error switch {
+            16 => "BADSIG",
+            17 => "BADKEY",
+            18 => "BADTIME",
+            19 => "BADMODE",
+            20 => "BADNAME",
+            21 => "BADALG",
+            22 => "BADTRUNC",
+            _ => $"error {error}"
+        };
 
         private sealed class ParsedTsig {
             internal ParsedTsig(byte[] unsignedMessage, string algorithm, ulong time, ushort fudge,
@@ -195,38 +212,8 @@ namespace DnsClientX {
             return stream.ToArray();
         }
 
-        private static byte[] ComputeMac(TsigKey key, byte[] value) {
-            byte[] secret = key.GetSecret();
-            try {
-                using HMAC hmac = key.Algorithm switch {
-                    TsigAlgorithm.HmacSha1 => new HMACSHA1(secret),
-                    TsigAlgorithm.HmacSha384 => new HMACSHA384(secret),
-                    TsigAlgorithm.HmacSha512 => new HMACSHA512(secret),
-                    _ => new HMACSHA256(secret)
-                };
-                return hmac.ComputeHash(value);
-            } finally {
-                Array.Clear(secret, 0, secret.Length);
-            }
-        }
-
-        private static string AlgorithmName(TsigAlgorithm algorithm) => algorithm switch {
-            TsigAlgorithm.HmacSha1 => "hmac-sha1.",
-            TsigAlgorithm.HmacSha384 => "hmac-sha384.",
-            TsigAlgorithm.HmacSha512 => "hmac-sha512.",
-            _ => "hmac-sha256."
-        };
-
         private static void SkipRecords(DnsWireReader reader, int count) {
             for (int i = 0; i < count; i++) { reader.ReadName(); reader.Skip(8); reader.Skip(reader.ReadUInt16()); }
-        }
-
-        private static bool FixedTimeEquals(byte[] left, byte[] right) {
-            int minimum = Math.Max(10, left.Length / 2);
-            if (right.Length < minimum || right.Length > left.Length) return false;
-            int difference = 0;
-            for (int i = 0; i < right.Length; i++) difference |= left[i] ^ right[i];
-            return difference == 0;
         }
 
         private static byte[] Combine(byte[] left, byte[] right) {
