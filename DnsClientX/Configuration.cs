@@ -297,6 +297,7 @@ namespace DnsClientX {
 
         /// <summary>
         /// Gets or sets the maximum number of pipelined DNS queries awaiting responses on one TCP or DoT connection.
+        /// Up to four connections are shared by the queries to a server, and a limit of eight or less keeps it at one.
         /// </summary>
         public int MaxTcpQueriesPerConnection { get; set; } = 128;
 

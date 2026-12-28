@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 
 namespace DnsClientX {
@@ -42,13 +43,13 @@ namespace DnsClientX {
 
         internal static bool IsSupportedAlgorithm(byte algorithm, IDnsSecSignatureVerifier? extension = null) {
             if (algorithm == 5 || algorithm == 7 || algorithm == 8 || algorithm == 10) return true;
-#if NET5_0_OR_GREATER
-            if (algorithm == 13 || algorithm == 14) return true;
-#endif
+            if ((algorithm == 13 || algorithm == 14) && HasEcdsa) {
+                return true;
+            }
             return extension?.SupportsAlgorithm((DnsKeyAlgorithm)algorithm) == true;
         }
 
-        /// <summary>Whether another .NET version or a signature verifier can check the algorithm: ECDSA, Ed25519 and Ed448.</summary>
+        /// <summary>Whether a signature verifier can add the algorithm where it is not built in: ECDSA, Ed25519 and Ed448.</summary>
         internal static bool IsOptionalAlgorithm(byte algorithm) => algorithm >= 13 && algorithm <= 16;
 
         internal static bool Verify(DnsSecKey key, byte[] data, byte[] signature,
@@ -68,28 +69,56 @@ namespace DnsClientX {
                                 key.Algorithm == 10 ? HashAlgorithmName.SHA512 : HashAlgorithmName.SHA1;
                             return rsa.VerifyData(data, signature, hash, RSASignaturePadding.Pkcs1);
                         }
-#if NET5_0_OR_GREATER
                     case 13:
                     case 14:
-                        int coordinateLength = key.Algorithm == 13 ? 32 : 48;
-                        if (key.PublicKey.Length != coordinateLength * 2 || signature.Length != coordinateLength * 2) return false;
-                        var parameters = new ECParameters {
-                            Curve = key.Algorithm == 13 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384,
-                            Q = new ECPoint {
-                                X = Slice(key.PublicKey, 0, coordinateLength),
-                                Y = Slice(key.PublicKey, coordinateLength, coordinateLength)
-                            }
-                        };
-                        using (ECDsa ecdsa = ECDsa.Create(parameters)) {
-                            HashAlgorithmName hash = key.Algorithm == 13 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384;
-                            return ecdsa.VerifyData(data, signature, hash, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-                        }
-#endif
+                        return HasEcdsa && VerifyEcdsa(key, data, signature);
                     default:
                         return false;
                 }
             } catch (Exception exception) when (exception is CryptographicException || exception is ArgumentException) {
                 return false;
+            }
+        }
+
+#if NETSTANDARD
+        // .NET Framework before 4.7 and some platforms can load this build but have no usable ECDSA.
+        private static readonly Lazy<bool> EcdsaProbe = new(() => {
+            try {
+                CreateEcdsa();
+                return true;
+            } catch (Exception) {
+                return false;
+            }
+        });
+        private static bool HasEcdsa => EcdsaProbe.Value;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void CreateEcdsa() {
+            using ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+            using ECDsa imported = ECDsa.Create(ecdsa.ExportParameters(false));
+        }
+#else
+        private static bool HasEcdsa => true;
+#endif
+
+        // Kept apart so that a runtime without these types fails only here.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool VerifyEcdsa(DnsSecKey key, byte[] data, byte[] signature) {
+            int coordinateLength = key.Algorithm == 13 ? 32 : 48;
+            if (key.PublicKey.Length != coordinateLength * 2 || signature.Length != coordinateLength * 2) {
+                return false;
+            }
+            var parameters = new ECParameters {
+                Curve = key.Algorithm == 13 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384,
+                Q = new ECPoint {
+                    X = Slice(key.PublicKey, 0, coordinateLength),
+                    Y = Slice(key.PublicKey, coordinateLength, coordinateLength)
+                }
+            };
+            using (ECDsa ecdsa = ECDsa.Create(parameters)) {
+                HashAlgorithmName hash = key.Algorithm == 13 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384;
+                // Without a format argument, signatures are r and s side by side, as in RFC 6605.
+                return ecdsa.VerifyData(data, signature, hash);
             }
         }
 

@@ -32,15 +32,11 @@ namespace DnsClientX.Tests {
         /// <summary>The supported-algorithm claim matches what the current target can execute.</summary>
         [Fact]
         public void SupportedAlgorithm_ReflectsTargetCapabilities() {
-#if NET5_0_OR_GREATER
             Assert.True(DnsSecCrypto.IsSupportedAlgorithm((byte)DnsKeyAlgorithm.ECDSAP256SHA256));
-#else
-            Assert.False(DnsSecCrypto.IsSupportedAlgorithm((byte)DnsKeyAlgorithm.ECDSAP256SHA256));
-#endif
+            Assert.True(DnsSecCrypto.IsSupportedAlgorithm((byte)DnsKeyAlgorithm.ECDSAP384SHA384));
             Assert.False(DnsSecCrypto.IsSupportedAlgorithm((byte)DnsKeyAlgorithm.ED25519));
         }
 
-#if NET5_0_OR_GREATER
         /// <summary>Verifies DNSSEC ECDSA P-256 signatures use the RFC fixed-width encoding.</summary>
         [Fact]
         public void EcdsaP256_VerifiesFixedWidthDnsSecSignature() {
@@ -51,14 +47,12 @@ namespace DnsClientX.Tests {
             Buffer.BlockCopy(parameters.Q.Y!, 0, publicKey, 32, 32);
             var key = new DnsSecKey("example.com", 257, 3, 13, publicKey);
             byte[] data = { 2, 4, 6, 8 };
-            byte[] signature = ecdsa.SignData(data, HashAlgorithmName.SHA256,
-                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            byte[] signature = ecdsa.SignData(data, HashAlgorithmName.SHA256);
 
             Assert.True(DnsSecCrypto.Verify(key, data, signature));
             signature[0] ^= 1;
             Assert.False(DnsSecCrypto.Verify(key, data, signature));
         }
-#endif
 
         /// <summary>Verifies RFC serial arithmetic across the 32-bit signature-time rollover.</summary>
         [Fact]

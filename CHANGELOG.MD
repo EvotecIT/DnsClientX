@@ -3,7 +3,7 @@
 ### Supported versions
 
 - .NET 8 and PowerShell 7.4 are no longer supported. The packages target .NET 10, .NET Framework 4.7.2 and .NET Standard 2.0, and the module needs Windows PowerShell 5.1 or PowerShell 7.6 or later.
-- NuGet gives .NET 8 and .NET 9 applications the .NET Standard 2.0 build, which lacks DNS over HTTP/3, QUIC and gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, zone transfers over TLS and built-in ECDSA DNSSEC validation, and sends DNS over HTTPS as HTTP/1.1. A zone signed only with ECDSA is then `Indeterminate`. Move them to .NET 10, or stay on 2.3.4.
+- NuGet gives .NET 8 and .NET 9 applications the .NET Standard 2.0 build, which lacks DNS over HTTP/3, QUIC and gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, and zone transfers over TLS, and sends DNS over HTTPS as HTTP/1.1. Move them to .NET 10, or stay on 2.3.4.
 - The downloadable command-line tool needs the .NET 10 runtime.
 - TSIG keys, DNSSEC keys and other base64 values that .NET 10 accepts are also accepted on .NET 11, which rejects unused bits in the last character.
 
@@ -21,8 +21,14 @@
 - A server that answers with only a header and an error, such as `Refused` or `FormatError`, is reported with that code. Before, it was reported as `ServerFailure`.
 - A LOC record with an unknown version or invalid precision no longer discards the whole reply. Its data is returned in the generic `\#` form.
 - An alias from a signed wildcard to a missing record in an unsigned zone is `Insecure` instead of `Bogus`.
+- Zones signed with ECDSA are validated in Windows PowerShell 5.1, on .NET Framework and in the .NET Standard build without the optional signature package. Before, they were `Indeterminate`.
 - JSON queries send the checking-disabled flag and the client subnet.
 - The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
+
+### Performance
+
+- Parallel TCP and TLS lookups are several times faster. Queries no longer wait for each other on a connection, and up to four connections are opened to a busy server.
+- A TCP lookup allocates about half as much memory, and names are read and written with less work on every transport.
 
 ### Requests with several names
 
@@ -34,6 +40,7 @@
 - Updates can be signed with a Kerberos login (GSS-TSIG), as secure dynamic updates of Active Directory need. Set `Configuration.GssTsig` or use `Invoke-DnsUpdate -Kerberos`.
 - Zone file owners that look like a TTL, class or record type, such as `10`, `ns` and `mx`, are read as owners.
 - Dynamic updates send quoted TXT and CAA values without the quotes and escapes, and keep separate TXT strings separate. To delete or expect a record that an earlier version stored with its quotes, escape them: `"\"text\""`.
+- SMIMEA, SSHFP, URI, HINFO, OPENPGPKEY, CERT, CDS and CDNSKEY records are returned as typed records. Before, they were returned as `UnknownRecord`.
 - DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
 - The first value of a repeated DNS-SD TXT key is used.
 - `DnsWireMessageParser.TryParseEdns` reads messages whose names have more than 50 labels.
