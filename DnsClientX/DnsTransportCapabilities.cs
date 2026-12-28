@@ -85,12 +85,8 @@ namespace DnsClientX {
 #if NET8_0_OR_GREATER
                 if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) return true;
                 if (!OperatingSystem.IsMacOS()) return false;
-#if NET10_0_OR_GREATER
                 return AppContext.TryGetSwitch("System.Net.Security.UseNetworkFramework", out bool enabled)
                     && enabled;
-#else
-                return false;
-#endif
 #else
                 return false;
 #endif
@@ -102,11 +98,11 @@ namespace DnsClientX {
 #if NET8_0_OR_GREATER
                 if (OperatingSystem.IsMacOS()) {
                     return "RFC 9103 XFR-over-TLS requires TLS 1.3 and the 'dot' ALPN value. "
-                        + "On macOS this requires .NET 10 or newer and the "
+                        + "On macOS this requires the "
                         + "System.Net.Security.UseNetworkFramework AppContext switch enabled before the first TLS operation.";
                 }
 #endif
-                return "RFC 9103 XFR-over-TLS requires the net8.0 or newer target and a runtime with TLS 1.3 and 'dot' ALPN support.";
+                return "RFC 9103 XFR-over-TLS requires the net10.0 or newer target and a runtime with TLS 1.3 and 'dot' ALPN support.";
             }
         }
 
@@ -193,11 +189,11 @@ namespace DnsClientX {
         public static string GetUnsupportedMessage(DnsRequestFormat requestFormat) {
             return requestFormat switch {
                 DnsRequestFormat.DnsOverHttp3 =>
-                    "DNS over HTTP/3 is supported in the core package on net8+ and is unavailable on this runtime.",
+                    "DNS over HTTP/3 is supported in the core package on net10+ and is unavailable on this runtime.",
                 DnsRequestFormat.DnsOverQuic =>
-                    "DNS over QUIC is supported in the core package on net8+ when the runtime provides QUIC support and is unavailable on this runtime.",
+                    "DNS over QUIC is supported in the core package on net10+ when the runtime provides QUIC support and is unavailable on this runtime.",
                 DnsRequestFormat.DnsOverGrpc =>
-                    "The custom DNS-over-gRPC service client requires the net8.0 or newer target and is unavailable in this target.",
+                    "The custom DNS-over-gRPC service client requires the net10.0 or newer target and is unavailable in this target.",
                 DnsRequestFormat.ObliviousDnsOverHttps =>
                     "ODoH requires an OdohClient from the optional DnsClientX.Odoh package in Configuration.WireTransport.",
                 DnsRequestFormat.DnsCrypt or DnsRequestFormat.DnsCryptRelay =>
@@ -219,7 +215,7 @@ namespace DnsClientX {
                     ? "DnsClientX.Odoh" : "DnsClientX.DnsCrypt";
                 result.Supported = configuration.WireTransport != null
                     && configuration.WireTransport.RequestFormat == configuration.RequestFormat;
-                result.TargetFrameworkScope = "netstandard2.0, .NET Framework 4.7.2, .NET 8+";
+                result.TargetFrameworkScope = "netstandard2.0, .NET Framework 4.7.2, .NET 10+";
                 result.RuntimeRequirement = configuration.RequestFormat == DnsRequestFormat.ObliviousDnsOverHttps
                     ? "Bouncy Castle and an HTTPS relay/target pair" : "Native libsodium for the host architecture";
                 result.Notes = result.Supported ? "An optional provider is explicitly configured; its caller owns its lifetime."
@@ -278,7 +274,7 @@ namespace DnsClientX {
                     Name = "DNS over gRPC (custom service)",
                     RequestFormat = requestFormat,
                     Supported = SupportsDnsOverGrpc,
-                    TargetFrameworkScope = ".NET 8+",
+                    TargetFrameworkScope = ".NET 10+",
                     RuntimeRequirement = "Requires a compatible DnsResolver/QueryDns service over HTTP/2",
                     Notes = SupportsDnsOverGrpc
                         ? "Custom service contract, not a standardized DNS transport."
@@ -303,7 +299,7 @@ namespace DnsClientX {
                     Name = "DNS over HTTP/3",
                     RequestFormat = requestFormat,
                     Supported = SupportsDnsOverHttp3,
-                    TargetFrameworkScope = ".NET 8+",
+                    TargetFrameworkScope = ".NET 10+",
                     RuntimeRequirement = "Requires runtime HTTP/3 support",
                     Notes = SupportsDnsOverHttp3
                         ? "Available in the core package with no extra NuGet transport dependencies."
@@ -313,7 +309,7 @@ namespace DnsClientX {
                     Name = "DNS over QUIC",
                     RequestFormat = requestFormat,
                     Supported = SupportsDnsOverQuic,
-                    TargetFrameworkScope = ".NET 8+",
+                    TargetFrameworkScope = ".NET 10+",
                     RuntimeRequirement = "Requires runtime QUIC support",
                     Notes = SupportsDnsOverQuic
                         ? "Available in the core package with no extra NuGet transport dependencies."

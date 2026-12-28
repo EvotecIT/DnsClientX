@@ -187,7 +187,7 @@ namespace DnsClientX {
 
             if (!string.IsNullOrWhiteSpace(answer.DataRaw)) {
                 try {
-                    byte[] bytes = Convert.FromBase64String(answer.DataRaw);
+                    byte[] bytes = Base64Text.Decode(answer.DataRaw);
                     if (bytes.Length == 4 || bytes.Length == 16) {
                         address = new IPAddress(bytes).ToString();
                         return true;

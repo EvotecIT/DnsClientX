@@ -22,7 +22,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--lab-root", type=Path, help="Existing writable directory allowed by the host BIND confinement policy")
     parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--framework", choices=("net8.0", "net10.0"), required=True)
+    parser.add_argument("--framework", choices=("net10.0",), required=True)
     args = parser.parse_args()
     namespaces = {name: os.readlink(f"/proc/self/ns/{name}") for name in ("net", "mnt")}
     if os.geteuid() != 0 or namespaces["net"] == args.host_network or namespaces["mnt"] == args.host_mount:

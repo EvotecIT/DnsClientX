@@ -64,7 +64,7 @@ Streams individual DNS-SD instances under a domain, browses one service type, or
 ### [Get-DnsTransportCapability](Get-DnsTransportCapability.md)
 Returns runtime transport support information for the DnsClientX core transport surface.
 
-Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 8+.
+Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 10+.
 
 ### [Get-DnsZone](Get-DnsZone.md)
 Performs a DNS zone transfer (AXFR) for a given zone.

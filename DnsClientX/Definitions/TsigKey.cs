@@ -34,7 +34,7 @@ namespace DnsClientX {
         public static TsigKey FromBase64(string name, string secret, TsigAlgorithm algorithm = TsigAlgorithm.HmacSha256) {
             if (secret == null) throw new ArgumentNullException(nameof(secret));
             try {
-                return new TsigKey(name, Convert.FromBase64String(secret), algorithm);
+                return new TsigKey(name, Base64Text.Decode(secret), algorithm);
             } catch (FormatException ex) {
                 throw new ArgumentException("The TSIG secret is not valid base64.", nameof(secret), ex);
             }

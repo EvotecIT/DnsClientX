@@ -35,9 +35,7 @@ jobs:
                   echo 'DOTNET_INSTALL_DIR=/usr/local/share/dotnet' >> "$GITHUB_ENV"
             - uses: actions/setup-dotnet@v6
               with:
-                  dotnet-version: |
-                      8.x
-                      10.x
+                  dotnet-version: 10.x
             - name: Install shared publish engine
               shell: pwsh
               run: Install-PSResource -Name PSPublishModule -Version '[3.0.151,)' -Repository PSGallery -TrustRepository -Reinstall -Scope CurrentUser -ErrorAction Stop

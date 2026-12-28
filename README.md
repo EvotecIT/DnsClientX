@@ -1,6 +1,6 @@
 # DnsClientX - Modern DNS Client for .NET and PowerShell
 
-**Every DNS transport. One .NET client.** DnsClientX is an async DNS library and PowerShell module for UDP, TCP, DNS over TLS, HTTPS, HTTP/3 and QUIC, with typed records, local DNSSEC validation, multi-resolver strategies, zone transfers, dynamic updates and service discovery. The core has no dependencies on .NET 8 and .NET 10, and it also runs on .NET Standard 2.0 and .NET Framework 4.7.2.
+**Every DNS transport. One .NET client.** DnsClientX is an async DNS library and PowerShell module for UDP, TCP, DNS over TLS, HTTPS, HTTP/3 and QUIC, with typed records, local DNSSEC validation, multi-resolver strategies, zone transfers, dynamic updates and service discovery. The core has no dependencies on .NET 10, and it also runs on .NET Standard 2.0 and .NET Framework 4.7.2.
 
 [Website](https://domaindetective.dev/dnsclientx/) · [Guides](https://domaindetective.dev/docs/dnsclientx/) · [DNS playground](https://domaindetective.dev/tools/raw-dns-query/) · [.NET API](https://domaindetective.dev/api/dnsclientx/) · [PowerShell cmdlets](https://domaindetective.dev/api/dnsclientx-powershell/) · [Roadmap](https://domaindetective.dev/roadmap/#dnsclientx) · [Discord](https://evo.yt/discord)
 
@@ -26,7 +26,7 @@ The 2.2.0 release includes the core NuGet package, PowerShell module and CLI arc
 
 ## Native AOT
 
-The .NET 8 and .NET 10 libraries are trim and Native AOT compatible. Their builds enable the trim, single-file and AOT analyzers and treat warnings as errors. CI publishes and runs a native consumer on Windows, Linux and macOS for both frameworks. It checks loopback DNS queries, typed answers, caching, JSON output, resolver profile and score persistence, and the source-only providers' static entry points.
+The .NET 10 library is trim and Native AOT compatible. Its build enables the trim, single-file and AOT analyzers and treats warnings as errors. CI publishes and runs a native consumer on Windows, Linux and macOS. It checks loopback DNS queries, typed answers, caching, JSON output, resolver profile and score persistence, and the source-only providers' static entry points.
 
 Library-owned JSON documents use source-generated contracts. For caller-owned payloads, pass a generated `JsonTypeInfo<T>` to `DnsClientXJsonSerializer.Serialize` or `Deserialize`. The original generic helpers retain reflection-based serialization and carry trim/AOT annotations. `CreateSerializerOptions` retains its general enum converter and carries an AOT annotation.
 
@@ -60,7 +60,7 @@ Resolve-Dns -Name evotec.pl -Type A -DnsProvider Cloudflare,Quad9 -ResolverStrat
 | Discovery | DNS-SD over unicast and multicast, continuous mDNS browsing and DDR discovery of verified encrypted resolvers | [Service discovery](https://domaindetective.dev/docs/dnsclientx/discovery/) |
 | Your network | System resolver discovery with Windows NRPT, resolv.conf search lists, EDNS client subnet, DNS stamps and source binding | [Transports and endpoints](https://domaindetective.dev/docs/dnsclientx/transports/) |
 | Browser | A caller-owned `HttpClient` DNS JSON client for Blazor WebAssembly and dependency-injected hosts | [Try it live](https://domaindetective.dev/dnsclientx/) |
-| Surfaces | The .NET library, a PowerShell module with 20 cmdlets for Windows PowerShell 5.1 and PowerShell 7.4+, and a CLI | [PowerShell guide](https://domaindetective.dev/docs/dnsclientx/powershell/) |
+| Surfaces | The .NET library, a PowerShell module with 20 cmdlets for Windows PowerShell 5.1 and PowerShell 7.6+, and a CLI | [PowerShell guide](https://domaindetective.dev/docs/dnsclientx/powershell/) |
 
 > [!NOTE]
 > Version 2.2.0 includes the CLI, designated-resolver discovery and the newer cmdlets (`Test-DnsHealth`, `Get-DnsDesignatedResolver`, `Receive-DnsService`, `Get-DnsQueryExplanation`, `Compare-DnsResolverSnapshot`, `Get-DnsCache` and `Clear-DnsCache`). The optional `DnsClientX.Odoh`, `DnsClientX.DnsCrypt` and `DnsClientX.DnsSec.EdDsa` projects remain source-only: they are not published on NuGet and are excluded from the 2.2.0 artifacts. See the [changelog](CHANGELOG.MD) for released versions.
@@ -115,7 +115,7 @@ Select a built-in provider profile and optionally choose a published transport. 
 | Transport | Implementation | Runtime |
 | --- | --- | --- |
 | UDP, TCP, DoT, DoH wire/JSON | Core library | All supported targets |
-| DoH3, DoQ | Core library | .NET 8/10 with runtime QUIC support |
+| DoH3, DoQ | Core library | .NET 10 with runtime QUIC support |
 | DNSCrypt v2, Anonymized DNSCrypt | Optional DNSCrypt provider | Provider dependencies deployed by the caller |
 | ODoH | Optional ODoH provider | Explicit HTTPS target and relay |
 
@@ -265,10 +265,11 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
 ## Supported .NET Versions and Dependencies
 
 ### Core Library (DnsClientX)
-- **.NET 8.0 / .NET 10.0** (Windows, Linux, macOS)
+- **.NET 10.0** (Windows, Linux, macOS)
   - No external dependencies
   - DoH3 and DoQ stay in the core package with no added NuGet transport dependencies
 - **.NET Standard 2.0** (Cross-platform compatibility)
+  - .NET 8 and .NET 9 applications get this build. It has no DoH3, DoQ or gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, zone transfers over TLS or built-in ECDSA DNSSEC validation, and it sends DoH as HTTP/1.1. Move them to .NET 10, or stay on 2.3.4
   - System.Text.Json (10.0.12)
   - Microsoft.Bcl.AsyncInterfaces (10.0.12)
 - **.NET Framework 4.7.2** (Windows only)
@@ -278,18 +279,18 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
   - Modern transports such as DoH3 and DoQ are exposed by the shared API surface but return unsupported at runtime
 
 ### Command Line Interface (DnsClientX.exe)
-- **.NET 8.0 / .NET 10.0** (Windows, Linux, macOS)
+- **.NET 10.0** (Windows, Linux, macOS)
 - **.NET Framework 4.7.2** (Windows only)
-- Framework-dependent single-file deployment for x64 and ARM64 on Windows, Linux, and macOS; install the matching .NET 8 runtime
+- Framework-dependent single-file deployment for x64 and ARM64 on Windows, Linux, and macOS; install the matching .NET 10 runtime
 - Build distributable archives through `Invoke-DotNetPublish -ConfigPath ./Build/cli.publish.json` in PSPublishModule
 
 ### PowerShell Module
-- **PowerShell 7.4 or later** on Windows, Linux, and macOS uses the .NET 8 build
+- **PowerShell 7.6 or later** on Windows, Linux, and macOS uses the .NET 10 build
 - **Windows PowerShell 5.1** uses the .NET Framework 4.7.2 build
 - PowerShellStandard.Library (5.1.1)
 
 ### Examples Project
-- **.NET 8.0** only
+- **.NET 10.0** only
 - Spectre.Console (0.57.2) for enhanced console output
 
 ## Build Status
@@ -304,9 +305,9 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
 - [x] Supports multiple built-in DNS Providers (System, Cloudflare, Google, Quad9, OpenDNS, etc.)
 - [x] Supports both JSON and Wireformat
 - [x] Supports DNS over HTTPS (DoH) using GET and POST methods
-- [x] Supports DNS over HTTP/3 (DoH3) on .NET 8 and .NET 10
+- [x] Supports DNS over HTTP/3 (DoH3) on .NET 10
 - [x] Supports DNS over TLS (DoT)
-- [x] Supports DNS over QUIC (DoQ) on .NET 8 and .NET 10
+- [x] Supports DNS over QUIC (DoQ) on .NET 10
 - [x] Supports DNS over UDP, and switches to TCP if needed
 - [x] Supports DNS over TCP
 - [x] Supports DNSSEC
@@ -314,7 +315,7 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
 - [x] Authenticates RFC 2136 DNS UPDATE requests and responses with TSIG (HMAC-SHA-256/384/512 and SHA-1 compatibility)
 - [x] Supports multiple DNS record types
 - [x] Supports parallel queries
-- [x] No external dependencies on .NET 8 and .NET 10
+- [x] No external dependencies on .NET 10
 - [x] Minimal dependencies on .NET Standard 2.0 and .NET 4.7.2
 - [x] Implements IDisposable/IAsyncDisposable to release cached HTTP, UDP, and QUIC transport resources
 - [x] Multi-line record data normalized to use `\n` line endings
@@ -329,8 +330,8 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
 
 DnsClientX keeps modern transports in the core package instead of moving them behind extra transport packages:
 
-- **DoH3 (`DnsOverHttp3`)** is available in the core package on .NET 8 and .NET 10 with no extra NuGet dependencies.
-- **DoQ (`DnsOverQuic`)** is available in the core package on .NET 8 and .NET 10 when the runtime exposes QUIC support, also with no extra NuGet dependencies.
+- **DoH3 (`DnsOverHttp3`)** is available in the core package on .NET 10 with no extra NuGet dependencies.
+- **DoQ (`DnsOverQuic`)** is available in the core package on .NET 10 when the runtime exposes QUIC support, also with no extra NuGet dependencies.
 - **.NET Standard 2.0 / .NET Framework 4.7.2** keep the same API surface, but modern transports are reported as unsupported at runtime instead of pulling in separate QUIC stacks.
 
 Use `DnsTransportCapabilities` when you want to check support before executing a query.
@@ -506,7 +507,7 @@ $env:DNSCLIENTX_RUN_MODERN_TRANSPORT_TESTS = '1'
 dotnet test .\DnsClientX.Tests\DnsClientX.Tests.csproj --filter FullyQualifiedName~ModernTransportRealTests
 ```
 
-These live tests only run on .NET 8 and later and stay focused on a small set of real endpoints.
+These live tests only run on .NET 10 and later and stay focused on a small set of real endpoints.
 
 ## Understanding DNS Query Behavior
 
@@ -755,7 +756,7 @@ using var client = new ClientX(DnsEndpoint.Cloudflare,
     maxConnectionsPerServer: 10);
 ```
 
-On .NET 8 or later, IP-literal HTTPS endpoints use the specified HTTP/1.1 or HTTP/2 version without automatic HTTP/3 upgrades. Select `DnsRequestFormat.DnsOverHttp3` or an explicit HTTP version of `3.0` to request HTTP/3. Hostname endpoints retain HTTP version negotiation.
+On .NET 10 or later, IP-literal HTTPS endpoints use the specified HTTP/1.1 or HTTP/2 version without automatic HTTP/3 upgrades. Select `DnsRequestFormat.DnsOverHttp3` or an explicit HTTP version of `3.0` to request HTTP/3. Hostname endpoints retain HTTP version negotiation.
 
 #### Custom Endpoint Configuration
 ```csharp
@@ -1118,7 +1119,7 @@ Console.WriteLine($"Local DNSSEC status: {response.DnsSecValidationStatus}");
 Console.WriteLine(response.DnsSecValidationMessage);
 ```
 
-The resolver-provided `AuthenticData` flag and local validation are deliberately separate. `Secure` means DnsClientX built and verified a chain to a configured root trust anchor; `Insecure` means a secure parent authenticated an unsigned delegation, or a zone whose security cannot be judged: its DS records use only unknown algorithms or digests, its denial uses NSEC3 Opt-Out (as in `com` and `org`), or its NSEC3 records use more than 50 extra hash iterations; `Bogus` is a cryptographic or proof failure; and `Indeterminate` means the response, trust state, or supported algorithms were insufficient. The dependency-free validator supports RSA/SHA-1 (algorithms 5 and 7, for compatibility), RSA/SHA-256, and RSA/SHA-512 on every target. The .NET 8 and .NET 10 assets also support ECDSA P-256/SHA-256 and ECDSA P-384/SHA-384. Ed25519 and Ed448 are supplied by the optional package below rather than claimed by the core.
+The resolver-provided `AuthenticData` flag and local validation are deliberately separate. `Secure` means DnsClientX built and verified a chain to a configured root trust anchor; `Insecure` means a secure parent authenticated an unsigned delegation, or a zone whose security cannot be judged: its DS records use only unknown algorithms or digests, its denial uses NSEC3 Opt-Out (as in `com` and `org`), or its NSEC3 records use more than 50 extra hash iterations; `Bogus` is a cryptographic or proof failure; and `Indeterminate` means the response, trust state, or supported algorithms were insufficient. The dependency-free validator supports RSA/SHA-1 (algorithms 5 and 7, for compatibility), RSA/SHA-256, and RSA/SHA-512 on every target. The .NET 10 assets also support ECDSA P-256/SHA-256 and ECDSA P-384/SHA-384. Ed25519 and Ed448 are supplied by the optional package below rather than claimed by the core.
 
 The optional `DnsClientX.DnsSec.EdDsa` project supplies ECDSA P-256/P-384 on .NET Framework and .NET Standard, and Ed25519/Ed448 on any supported target. It is not published on NuGet; build it from source before using the example below. It uses `BouncyCastle.Cryptography`; the core package does not depend on it:
 
@@ -1365,7 +1366,7 @@ Verified discovery requires both a trusted certificate chain and an exact SAN IP
 
 DoH path templates use the dependency-free `DnsDohUriTemplate` parser. It supports all current RFC 6570 operators, variable lists, and scalar prefix/explode modifiers. GET fills only `dns` with unpadded Base64url; POST fills no template variables and sends the message in its body. Unknown variables remain undefined. Malformed templates and paths that replace the origin or introduce fragments are rejected. `Configuration.DohUriTemplate` accepts an absolute HTTPS template for explicitly configured wire-format DoH endpoints.
 
-Custom application TLS roots use `DnsDesignatedResolverDiscoveryOptions.TrustAnchors` and are retained by the returned encrypted configuration. `Configuration.TlsTrustAnchors` applies the same strict chain and SAN name validation to encrypted transports; it does not install certificates in a persistent store. Keep caller-owned root certificates alive with their clients. Isolated custom-root trust and HTTP/2 ALPN verification require modern .NET. QUIC verification also requires a host with usable QUIC support. HTTP/1.1 and HTTP/2 connections to a different address with the original URI identity require .NET 8 or later. HTTP/3 DDR candidates with a different connection address are marked `Unsupported`, because the HTTP/3 client cannot retain that routing and authority combination for GET or POST. Same-address HTTP/3 and alternate-address DoQ remain available when the runtime and host support QUIC; same-address DoH and DoT remain available on older targets.
+Custom application TLS roots use `DnsDesignatedResolverDiscoveryOptions.TrustAnchors` and are retained by the returned encrypted configuration. `Configuration.TlsTrustAnchors` applies the same strict chain and SAN name validation to encrypted transports; it does not install certificates in a persistent store. Keep caller-owned root certificates alive with their clients. Isolated custom-root trust and HTTP/2 ALPN verification require modern .NET. QUIC verification also requires a host with usable QUIC support. HTTP/1.1 and HTTP/2 connections to a different address with the original URI identity require .NET 10 or later. HTTP/3 DDR candidates with a different connection address are marked `Unsupported`, because the HTTP/3 client cannot retain that routing and authority combination for GET or POST. Same-address HTTP/3 and alternate-address DoQ remain available when the runtime and host support QUIC; same-address DoH and DoT remain available on older targets.
 
 #### DNS Service Discovery (DNS-SD)
 ```csharp
@@ -1454,7 +1455,7 @@ Console.WriteLine($"{digest.Status}: {digest.Message}");
 
 AXFR and IXFR accept only `DnsOverTCP` or `DnsOverTLS` endpoints and enforce configurable message, record, byte, and per-I/O time limits. Streaming AXFR retries only before exposing the first chunk, so a failed transfer cannot replay a duplicate prefix. IXFR is returned only after the complete serial chain is validated and is therefore safe for an application to apply atomically.
 
-On .NET 8 or newer, `DnsOverTLS` zone transfers enforce RFC 9103 TLS 1.3 and the `dot` ALPN value. An IP endpoint requires `TlsServerName`; `IgnoreCertificateErrors` is rejected. Mutual TLS is available through `ZoneTransferClientCertificate`, and a narrowly scoped certificate callback can be supplied through `ZoneTransferServerCertificateValidationCallback` for private PKI or pinned lab endpoints. XFR-over-TLS is explicitly unsupported on older targets rather than downgraded to plaintext.
+On .NET 10 or newer, `DnsOverTLS` zone transfers enforce RFC 9103 TLS 1.3 and the `dot` ALPN value. An IP endpoint requires `TlsServerName`; `IgnoreCertificateErrors` is rejected. Mutual TLS is available through `ZoneTransferClientCertificate`, and a narrowly scoped certificate callback can be supplied through `ZoneTransferServerCertificateValidationCallback` for private PKI or pinned lab endpoints. XFR-over-TLS is explicitly unsupported on older targets rather than downgraded to plaintext.
 
 On macOS, XFR-over-TLS requires .NET 10 or newer and the Network.framework TLS client. Enable it before the process performs any TLS work:
 
@@ -1560,13 +1561,13 @@ Console.WriteLine(response.ServerResolution?.Address);
 Console.WriteLine(response.EdnsNsidHex);
 ```
 
-Bootstrap accepts an IP-literal UDP/TCP resolver and does not fall back to system DNS after an explicit lookup failure. Queries, RFC 2136 updates, and zone transfers use the configured path. Successful addresses are cached for the shorter of their DNS TTL and the configured success TTL. `ServerResolution` reports the hostname, selected address, bootstrap path, cached or stale address use, and any lookup failure masked by stale reuse. Literal endpoints need no bootstrap lookup. HTTPS retains its original authority for HTTP Host, SNI, and certificate validation, including internationalized names. HTTP bootstrap requires .NET 8 or later and uses the specified HTTP/1.1 or HTTP/2 version without automatic HTTP/3 upgrades; HTTP/3, gRPC, iterative root resolution, multicast, and HTTP proxies reject it explicitly.
+Bootstrap accepts an IP-literal UDP/TCP resolver and does not fall back to system DNS after an explicit lookup failure. Queries, RFC 2136 updates, and zone transfers use the configured path. Successful addresses are cached for the shorter of their DNS TTL and the configured success TTL. `ServerResolution` reports the hostname, selected address, bootstrap path, cached or stale address use, and any lookup failure masked by stale reuse. Literal endpoints need no bootstrap lookup. HTTPS retains its original authority for HTTP Host, SNI, and certificate validation, including internationalized names. HTTP bootstrap requires .NET 10 or later and uses the specified HTTP/1.1 or HTTP/2 version without automatic HTTP/3 upgrades; HTTP/3, gRPC, iterative root resolution, multicast, and HTTP proxies reject it explicitly.
 
 Certificate validation policy is captured when a query starts and remains in effect through retries. Changing `IgnoreCertificateErrors` affects subsequent queries. System clients can call `EndpointConfiguration.RefreshSystemDns()` after a network change. A refresh exposing no servers throws without replacing the prior configuration; pass `SystemDnsFallback.PublicResolvers` only when that fallback is desired.
 
 NSID is an opaque EDNS value. `EdnsNsid` retains its bytes, `EdnsNsidHex` is lossless, and `EdnsNsidText` is present only for printable ASCII. JSON transports reject NSID requests because they cannot carry EDNS. The CLI accepts `--bootstrap udp@1.1.1.1:53 --nsid`; PowerShell query, probe, and benchmark cmdlets accept `-BootstrapResolver 'udp@1.1.1.1:53' -RequestNsid`. Use `--explain` or `-FullResponse` to inspect query provenance. JSON output includes `server_resolution`, `edns_nsid_hex`, and `edns_nsid_text` when available.
 
-JSON requests on .NET 8 or later honor `Configuration.HttpVersion`. Set it to HTTP/1.1 when using an endpoint that supports only HTTP/1.1.
+JSON requests on .NET 10 or later honor `Configuration.HttpVersion`. Set it to HTTP/1.1 when using an endpoint that supports only HTTP/1.1.
 
 ### Library Comparison Benchmark
 
@@ -1995,15 +1996,15 @@ DnsClientX includes a command-line interface for quick DNS queries and scripting
 
 ### Installation
 
-The CLI executable is `DnsClientX.Cli.exe` on Windows and `DnsClientX.Cli` on Linux and macOS. Build it from source with the commands below. Platform archives produced from `Build/cli.publish.json` contain the same executable and require a matching .NET 8 runtime. The Bash examples use `DnsClientX.Cli`; Windows users use `DnsClientX.Cli.exe`. From an extracted folder, prefix the name with `./` on Linux/macOS or `.\` on Windows.
+The CLI executable is `DnsClientX.Cli.exe` on Windows and `DnsClientX.Cli` on Linux and macOS. Build it from source with the commands below. Platform archives produced from `Build/cli.publish.json` contain the same executable and require a matching .NET 10 runtime. The Bash examples use `DnsClientX.Cli`; Windows users use `DnsClientX.Cli.exe`. From an extracted folder, prefix the name with `./` on Linux/macOS or `.\` on Windows.
 
 ```bash
 # Build from source
 dotnet build DnsClientX.Cli/DnsClientX.Cli.csproj -c Release
 
 # The executable will be available at:
-# DnsClientX.Cli/bin/Release/net8.0/DnsClientX.Cli.exe (Windows)
-# DnsClientX.Cli/bin/Release/net8.0/DnsClientX.Cli (Linux/macOS)
+# DnsClientX.Cli/bin/Release/net10.0/DnsClientX.Cli.exe (Windows)
+# DnsClientX.Cli/bin/Release/net10.0/DnsClientX.Cli (Linux/macOS)
 
 # Or build the entire solution
 dotnet build DnsClientX.sln -c Release
@@ -2110,7 +2111,7 @@ DnsClientX.Cli --benchmark --endpoint Cloudflare,Google,Quad9 \
 
 ## Building and publishing
 
-Run the unified build from the repository root with PSPublishModule 3.0.158 or later installed:
+Run the unified build from the repository root with PSPublishModule 3.0.211 or later installed:
 
 ```powershell
 # Refresh the PowerShell manifest without building or publishing packages.

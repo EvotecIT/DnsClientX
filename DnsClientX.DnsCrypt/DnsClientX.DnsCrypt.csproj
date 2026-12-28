@@ -5,8 +5,8 @@
     <AssemblyName>DnsClientX.DnsCrypt</AssemblyName>
     <RootNamespace>DnsClientX.DnsCrypt</RootNamespace>
     <VersionPrefix>2.2.0</VersionPrefix>
-    <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`Windows`))' ">netstandard2.0;net472;net8.0;net10.0</TargetFrameworks>
-    <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`OSX`))' Or '$([MSBuild]::IsOsPlatform(`Linux`))' ">netstandard2.0;net8.0;net10.0</TargetFrameworks>
+    <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`Windows`))' ">netstandard2.0;net472;net10.0</TargetFrameworks>
+    <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`OSX`))' Or '$([MSBuild]::IsOsPlatform(`Linux`))' ">netstandard2.0;net10.0</TargetFrameworks>
     <LangVersion>Latest</LangVersion>
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -22,7 +22,7 @@
     <Company>Evotec</Company>
   </PropertyGroup>
   <Import Project="buildTransitive/DnsClientX.DnsCrypt.targets" />
-    <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net10.0'">
+    <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
         <IsAotCompatible>true</IsAotCompatible>
         <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
         <TrimmerSingleWarn>false</TrimmerSingleWarn>

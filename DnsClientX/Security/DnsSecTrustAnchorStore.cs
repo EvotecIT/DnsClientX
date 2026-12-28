@@ -243,7 +243,7 @@ internal sealed class Rfc5011Store {
         };
 
     private static DnsSecKey ToDnsSecKey(Rfc5011StateKey key) =>
-        new(".", key.Flags, key.Protocol, key.Algorithm, Convert.FromBase64String(key.PublicKey));
+        new(".", key.Flags, key.Protocol, key.Algorithm, Base64Text.Decode(key.PublicKey));
 
     private static bool IsSepKey(DnsSecKey key) =>
         key.Protocol == 3 && (key.Flags & 0x0100) != 0 && (key.Flags & 0x0001) != 0;

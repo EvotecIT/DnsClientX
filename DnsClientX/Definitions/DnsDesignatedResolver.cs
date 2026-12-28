@@ -130,7 +130,7 @@ public sealed class DnsDesignatedResolver {
         }
 
 #if !NET8_0_OR_GREATER
-        return "HTTP DDR with a different connection address and the original resolver's HTTPS authority requires .NET 8 or later.";
+        return "HTTP DDR with a different connection address and the original resolver's HTTPS authority requires .NET 10 or later.";
 #else
         return null;
 #endif

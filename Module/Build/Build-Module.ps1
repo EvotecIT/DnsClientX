@@ -18,7 +18,8 @@ param(
     [string] $GitHubApiKeyPath = 'C:\Support\Important\GitHubAPI.txt'
 )
 
-Import-Module PSPublishModule -Force -ErrorAction Stop
+# 3.0.211 makes the packaged module tell PowerShell 7 releases older than 7.6 which version it needs.
+Import-Module PSPublishModule -MinimumVersion 3.0.211 -Force -ErrorAction Stop
 
 Build-Module -ModuleName 'DnsClientX' -RunMode $RunMode -SkipInstall:$SkipInstall {
     # Usual defaults as per standard module
@@ -97,7 +98,7 @@ Build-Module -ModuleName 'DnsClientX' -RunMode $RunMode -SkipInstall:$SkipInstal
         NETProjectName                    = 'DnsClientX.PowerShell'
         NETBinaryModule                   = 'DnsClientX.PowerShell.dll'
         NETConfiguration                  = 'Release'
-        NETFramework                      = 'net472', 'net8.0'
+        NETFramework                      = 'net472', 'net10.0'
         DotSourceLibraries                = $true
         NETSearchClass                    = 'DnsClientX.PowerShell.CmdletResolveDnsQuery'
         NETBinaryModuleDocumentation      = $true

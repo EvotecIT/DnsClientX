@@ -200,7 +200,7 @@ namespace DnsClientX {
         private static string ConvertLocRecord(string data) {
             if (DnsLocPresentation.TryParse(data, out var loc)) return DnsLocPresentation.Format(loc!);
             try {
-                byte[] rdata = Convert.FromBase64String(data);
+                byte[] rdata = Base64Text.Decode(data);
                 if (rdata.Length != 16) return data;
                 return DnsWireRecordFormatter.Format(rdata, DnsRecordType.LOC, 0, (ushort)rdata.Length);
             } catch (FormatException) { return data; }
@@ -213,7 +213,7 @@ namespace DnsClientX {
                 return DnsRecordDataPresentation.Encoded(data, Type);
             }
             try {
-                byte[] rdata = Convert.FromBase64String(data);
+                byte[] rdata = Base64Text.Decode(data);
                 if (rdata.Length > ushort.MaxValue) return data;
                 return DnsWireRecordFormatter.Format(rdata, Type, 0, (ushort)rdata.Length);
             } catch (FormatException) { return data; }
@@ -225,7 +225,7 @@ namespace DnsClientX {
             // Ordinary presentation names such as "mail" may also be valid Base64 text.
             try {
                 if (!string.IsNullOrEmpty(data)) {
-                    byte[] bytes = Convert.FromBase64String(data);
+                    byte[] bytes = Base64Text.Decode(data);
                     if (IsCompleteWireName(bytes)) {
                         return FormatPtrWireName(bytes);
                     }
@@ -270,7 +270,7 @@ namespace DnsClientX {
             try {
                 // Attempt Base64 Decoding
                 if (!string.IsNullOrEmpty(data)) {
-                    byte[] rdataBase64 = Convert.FromBase64String(data);
+                    byte[] rdataBase64 = Base64Text.Decode(data);
                     return ParseNaptrRDataAndFormat(rdataBase64);
                 }
             } catch (FormatException) {

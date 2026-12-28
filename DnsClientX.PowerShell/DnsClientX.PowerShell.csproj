@@ -1,16 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`Windows`))' ">
-            netstandard2.0;net472;net8.0
+            netstandard2.0;net472;net10.0
         </TargetFrameworks>
         <TargetFrameworks
             Condition=" '$([MSBuild]::IsOsPlatform(`OSX`))'  Or '$([MSBuild]::IsOsPlatform(`Linux`))' ">
-            net8.0
+            net10.0
         </TargetFrameworks>
         <Title>DnsClientX PowerShell Module</Title>
         <Description>PowerShell module for DnsClientX DNS library. Provides cmdlets for DNS queries,
             service discovery, zone transfers, DNS updates, and explicit resolver transport selection
-            including modern DoH3 and DoQ flows on .NET 8+.</Description>
+            including modern DoH3 and DoQ flows on .NET 10+.</Description>
         <AssemblyName>DnsClientX.PowerShell</AssemblyName>
         <AssemblyTitle>DnsClientX PowerShell Module</AssemblyTitle>
         <VersionPrefix>2.3.4</VersionPrefix>

@@ -78,13 +78,9 @@ namespace DnsClientX.Tests {
             if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) {
                 Assert.True(DnsTransportCapabilities.SupportsZoneTransferOverTls);
             } else if (OperatingSystem.IsMacOS()) {
-#if NET10_0_OR_GREATER
                 bool enabled = AppContext.TryGetSwitch(
                     "System.Net.Security.UseNetworkFramework", out bool configured) && configured;
                 Assert.Equal(enabled, DnsTransportCapabilities.SupportsZoneTransferOverTls);
-#else
-                Assert.False(DnsTransportCapabilities.SupportsZoneTransferOverTls);
-#endif
             } else {
                 Assert.False(DnsTransportCapabilities.SupportsZoneTransferOverTls);
             }

@@ -16,12 +16,12 @@ The cases cover RSA signatures anchored by private DS records, NSEC/NSEC3 denial
 
 ## Native encrypted transports
 
-On Windows, the .NET runtime supplies MsQuic. Linux requires `libmsquic`. macOS uses Homebrew `libmsquic`; .NET 8 also needs an available OpenSSL 3 library:
+On Windows, the .NET runtime supplies MsQuic. Linux requires `libmsquic`. macOS uses Homebrew `libmsquic` and OpenSSL 3:
 
 ```sh
 DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:$(brew --prefix openssl@3)/lib" \
 DNSCLIENTX_REQUIRE_QUIC=1 dotnet test DnsClientX.Tests/DnsClientX.Tests.csproj \
-  -c Release -f net8.0 \
+  -c Release -f net10.0 \
   --filter 'FullyQualifiedName~DnsQuicConnectionPool|FullyQualifiedName~NativeEncryptedDns'
 ```
 

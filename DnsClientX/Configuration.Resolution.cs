@@ -6,7 +6,7 @@ public partial class Configuration {
     /// <summary>
     /// Gets or sets the explicit UDP/TCP resolver used to obtain an endpoint hostname's address.
     /// Its Host must be an IP literal. Null uses system hostname resolution. Explicit bootstrap
-    /// failures do not fall back to system DNS. HTTP bootstrap requires .NET 8 or later and
+    /// failures do not fall back to system DNS. HTTP bootstrap requires .NET 10 or later and
     /// does not support HTTP/3, gRPC, or an HTTP proxy.
     /// </summary>
     public DnsResolverEndpoint? BootstrapResolver { get; set; }

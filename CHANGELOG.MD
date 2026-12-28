@@ -1,5 +1,12 @@
 ## Unreleased
 
+### Supported versions
+
+- .NET 8 and PowerShell 7.4 are no longer supported. The packages target .NET 10, .NET Framework 4.7.2 and .NET Standard 2.0, and the module needs Windows PowerShell 5.1 or PowerShell 7.6 or later.
+- NuGet gives .NET 8 and .NET 9 applications the .NET Standard 2.0 build, which lacks DNS over HTTP/3, QUIC and gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, zone transfers over TLS and built-in ECDSA DNSSEC validation, and sends DNS over HTTPS as HTTP/1.1. A zone signed only with ECDSA is then `Indeterminate`. Move them to .NET 10, or stay on 2.3.4.
+- The downloadable command-line tool needs the .NET 10 runtime.
+- TSIG keys, DNSSEC keys and other base64 values that .NET 10 accepts are also accepted on .NET 11, which rejects unused bits in the last character.
+
 ### Lookups
 
 - A lost UDP packet no longer fails a lookup. The query is sent once more halfway through a timeout of one second or longer, and a late first reply still counts.

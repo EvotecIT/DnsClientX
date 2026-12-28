@@ -77,7 +77,7 @@ public partial class ClientX {
         };
         return sockets;
 #else
-        throw new NotSupportedException("Explicit HTTP bootstrap requires .NET 8 or later. UDP, TCP, and TLS bootstrap remain available.");
+        throw new NotSupportedException("Explicit HTTP bootstrap requires .NET 10 or later. UDP, TCP, and TLS bootstrap remain available.");
 #endif
     }
 }

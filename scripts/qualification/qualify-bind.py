@@ -20,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--lab-root", type=Path, help="Existing writable directory allowed by the host BIND confinement policy")
-    parser.add_argument("--framework", choices=("net8.0", "net10.0"), required=True)
+    parser.add_argument("--framework", choices=("net10.0",), required=True)
     parser.add_argument("--tool-directory", type=Path)
     args = parser.parse_args()
     output = args.output.resolve()

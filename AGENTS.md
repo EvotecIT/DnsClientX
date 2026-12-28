@@ -29,8 +29,9 @@ dotnet test DnsClientX.Tests/DnsClientX.Tests.csproj --filter "FullyQualifiedNam
 ./Build/Build-Project.ps1                        # NuGet packages (see Build/project.build.json)
 ```
 
-Targets: `netstandard2.0`, `net472` (Windows only), `net8.0` and `net10.0`.
-DNS over QUIC needs `net8.0` or later.
+Targets: `netstandard2.0`, `net472` (Windows only) and `net10.0`. The module ships
+`net472` for Windows PowerShell 5.1 and `net10.0` for PowerShell 7.6 or later.
+DNS over HTTP/3 and QUIC need `net10.0`.
 
 ## Tests
 

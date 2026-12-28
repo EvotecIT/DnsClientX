@@ -12,7 +12,7 @@ Describe 'Configuration, privacy and discovery workflows' {
                 ReferencedAssemblies = $references
             }
             if ($PSVersionTable.PSEdition -eq 'Core') {
-                # PowerShell may run on newer .NET than the net8 module. Suppress only this compile-time unification warning.
+                # PowerShell may run on newer .NET than the module. Suppress only this compile-time unification warning.
                 $fixtureParameters.CompilerOptions = '/nowarn:1701'
             }
             Add-Type @fixtureParameters

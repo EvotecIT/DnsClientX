@@ -5,7 +5,7 @@ using DnsClientX;
 namespace DnsClientX.PowerShell {
     /// <summary>
     /// <para type="synopsis">Returns runtime transport support information for the DnsClientX core transport surface.</para>
-    /// <para type="description">Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 8+.</para>
+    /// <para type="description">Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 10+.</para>
     /// </summary>
     /// <example>
     ///   <para>List the full core transport capability report</para>
