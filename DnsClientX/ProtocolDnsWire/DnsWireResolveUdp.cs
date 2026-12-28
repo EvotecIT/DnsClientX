@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Net.Sockets;
 using System.Net;
 using System.Threading.Tasks;
@@ -125,7 +126,7 @@ namespace DnsClientX {
         /// <summary>
         /// Sends a DNS query over UDP and returns the response.
         /// </summary>
-        /// <param name="udpClient">Client used for sending the query.</param>
+        /// <param name="socket">Socket used for sending the query.</param>
         /// <param name="query">Wire-format query bytes.</param>
         /// <param name="ipAddress"></param>
         /// <param name="port"></param>
@@ -133,10 +134,10 @@ namespace DnsClientX {
         /// <param name="cancellationToken">Token used to cancel the operation.</param>
         /// <param name="isReply">Recognizes the reply to this query. Other datagrams are ignored.</param>
         /// <returns>Raw DNS response bytes.</returns>
-        internal static async Task<byte[]> SendQueryOverUdp(UdpClient udpClient, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, Func<byte[], bool>? isReply = null) {
-            // The caller owns udpClient disposal; keep lifetime management in one place.
-            SocketBinding.ConnectUdp(udpClient, new IPEndPoint(ipAddress, port));
-            DnsUdpExchangeResult result = await ExchangeAsync(udpClient, query, query, timeoutMilliseconds,
+        internal static async Task<byte[]> SendQueryOverUdp(Socket socket, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, Func<byte[], bool>? isReply = null) {
+            // The caller owns socket disposal; keep lifetime management in one place.
+            SocketBinding.ConnectUdp(socket, new IPEndPoint(ipAddress, port));
+            DnsUdpExchangeResult result = await ExchangeAsync(socket, query, query, timeoutMilliseconds,
                 datagram => isReply == null || isReply(datagram) ? DnsUdpReplyVerdict.Accept : DnsUdpReplyVerdict.Ignore,
                 cancellationToken).ConfigureAwait(false);
             return result.Message;
@@ -146,11 +147,12 @@ namespace DnsClientX {
         /// Sends a query on a connected socket, once more halfway through the timeout, and waits for an accepted reply.
         /// A doubtful reply is returned only when no accepted one follows shortly after it.
         /// </summary>
-        internal static async Task<DnsUdpExchangeResult> ExchangeAsync(UdpClient udpClient, byte[] query, byte[] repeatedQuery,
+        internal static async Task<DnsUdpExchangeResult> ExchangeAsync(Socket socket, byte[] query, byte[] repeatedQuery,
             int timeoutMilliseconds, Func<byte[], DnsUdpReplyVerdict> judge, CancellationToken cancellationToken) {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(timeoutMilliseconds);
-            Task<UdpReceiveResult>? receive = null;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(MaximumDatagram);
+            Task<int>? receive = null;
             byte[]? doubtful = null;
             bool repeated = false;
             try {
@@ -165,7 +167,10 @@ namespace DnsClientX {
                 while (!cts.IsCancellationRequested) {
                     Task completed = await Task.WhenAny(receive, settled ?? expired, resend ?? expired, expired).ConfigureAwait(false);
                     if (completed == receive) {
-                        byte[] datagram = (await receive.ConfigureAwait(false)).Buffer;
+                        int length = await receive.ConfigureAwait(false);
+                        receive = null;
+                        byte[] datagram = new byte[length];
+                        Buffer.BlockCopy(buffer, 0, datagram, 0, length);
                         // A duplicate, late or forged datagram must not replace the reply that is still on its way.
                         DnsUdpReplyVerdict verdict = judge(datagram);
                         if (verdict == DnsUdpReplyVerdict.Accept) {
@@ -188,7 +193,12 @@ namespace DnsClientX {
                 // Reported as a timeout below.
             } finally {
                 cts.Cancel();
-                if (receive != null) ObserveFault(receive);
+                if (receive == null) {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                } else {
+                    // The system can still write to the buffer, so nobody else may get it.
+                    ObserveFault(receive);
+                }
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (doubtful != null) {
@@ -197,14 +207,15 @@ namespace DnsClientX {
             throw new TimeoutException("The UDP query timed out.");
 
 #if NET5_0_OR_GREATER
-            Task SendAsync(byte[] message) => udpClient.SendAsync(message, cts.Token).AsTask();
-            Task<UdpReceiveResult> ReceiveAsync() => udpClient.ReceiveAsync(cts.Token).AsTask();
+            Task SendAsync(byte[] message) => socket.SendAsync(message, SocketFlags.None, cts.Token).AsTask();
+            Task<int> ReceiveAsync() => socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, cts.Token).AsTask();
 #else
-            Task SendAsync(byte[] message) => udpClient.SendAsync(message, message.Length);
-            Task<UdpReceiveResult> ReceiveAsync() => udpClient.ReceiveAsync();
+            Task SendAsync(byte[] message) => socket.SendAsync(new ArraySegment<byte>(message), SocketFlags.None);
+            Task<int> ReceiveAsync() => socket.ReceiveAsync(new ArraySegment<byte>(buffer), SocketFlags.None);
 #endif
         }
 
+        private const int MaximumDatagram = 65535;
         private const int MinimumTimeoutForResend = 1000;
         // Long enough for the real reply when a forged one came first, short enough for the first query to a server.
         private const int MaximumDoubtfulReplyDelay = 250;
