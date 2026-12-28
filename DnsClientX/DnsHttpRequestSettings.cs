@@ -23,7 +23,8 @@ internal static class DnsHttpRequestSettings {
         // version; HTTP/3 remains available when explicitly requested.
         Version version = requestVersion ?? configuration.HttpVersion;
         UriHostNameType? hostType = configuration.BaseUri?.HostNameType;
-        return version.Major < 3 && hostType is UriHostNameType.IPv4 or UriHostNameType.IPv6
+        // A separate connection address has no effect on HTTP/3, which would connect to the name instead.
+        return version.Major < 3 && (configuration.ConnectionAddress != null || hostType is UriHostNameType.IPv4 or UriHostNameType.IPv6)
             ? HttpVersionPolicy.RequestVersionExact
             : HttpVersionPolicy.RequestVersionOrHigher;
     }

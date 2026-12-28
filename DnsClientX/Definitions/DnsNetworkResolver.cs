@@ -38,6 +38,9 @@ public sealed class DnsNetworkResolver {
     /// <summary>Gets the encrypted transports, preferred ones first. Empty when the network gives only a name.</summary>
     public IReadOnlyList<DnsServiceBinding> Bindings { get; }
 
+    /// <summary>Gets whether this system can use one of the advertised transports, so <see cref="CreateConfiguration"/> works.</summary>
+    public bool IsSupported => Bindings.Any(binding => UnsupportedReason(binding) == null);
+
     /// <summary>Asks the DHCP client of Windows for the encrypted resolvers that IPv4 networks advertise.</summary>
     /// <param name="cancellationToken">Ends the wait. Windows can take up to two minutes when the DHCP server is silent.</param>
     /// <returns>Resolvers of all connected DHCP interfaces by priority, or none.</returns>
@@ -94,14 +97,15 @@ public sealed class DnsNetworkResolver {
 
     /// <summary>Creates a configuration that connects to an advertised address and requires a certificate for <see cref="Name"/>.</summary>
     /// <param name="binding">One of <see cref="Bindings"/>. By default the first one that works on this framework.</param>
-    /// <param name="address">One of <see cref="Addresses"/>. By default the first one.</param>
+    /// <param name="address">One of <see cref="Addresses"/>. By default the first one. An IPv6 link-local address needs the
+    /// scope of the network interface, so pass it here with its <see cref="IPAddress.ScopeId"/>.</param>
     /// <exception cref="InvalidOperationException">The network gives only a name, or no transport that can be used.</exception>
     /// <exception cref="NotSupportedException">The chosen transport can't connect to a given address.</exception>
     public Configuration CreateConfiguration(DnsServiceBinding? binding = null, IPAddress? address = null) {
         if (binding != null && !Bindings.Contains(binding)) {
             throw new ArgumentException("The transport does not belong to this resolver.", nameof(binding));
         }
-        if (address != null && !Addresses.Contains(address)) {
+        if (address != null && !Addresses.Any(item => item.GetAddressBytes().SequenceEqual(address.GetAddressBytes()))) {
             throw new ArgumentException("The address does not belong to this resolver.", nameof(address));
         }
         binding ??= Bindings.FirstOrDefault(item => UnsupportedReason(item) == null)
@@ -109,7 +113,8 @@ public sealed class DnsNetworkResolver {
         if (UnsupportedReason(binding) is string reason) {
             throw new NotSupportedException(reason);
         }
-        address ??= Addresses[0];
+        address ??= Addresses.FirstOrDefault(item => !item.IsIPv6LinkLocal)
+            ?? throw new InvalidOperationException("The network advertises only link-local addresses. Pass one with the scope of its interface.");
 
         Configuration configuration;
         if (binding.DohPath != null) {
@@ -132,6 +137,9 @@ public sealed class DnsNetworkResolver {
     private static string? UnsupportedReason(DnsServiceBinding binding) {
         if (binding.Alpn == "h3") {
             return "DNS over HTTP/3 can't connect to the address that the network advertises.";
+        }
+        if (binding.Alpn == "doq" && !DnsTransportCapabilities.SupportsDnsOverQuic) {
+            return "This system does not support DNS over QUIC.";
         }
 #if !NET
         if (binding.DohPath != null) {
@@ -168,12 +176,13 @@ public sealed class DnsNetworkResolver {
                 }
             }
             byte[] parameters = reader.ReadBytes(reader.End - reader.Position);
-            record = DnsSvcbCodec.Read(new DnsWireReader(priority.Concat(name).Concat(parameters).ToArray()));
+            // Priority 0 would make an SVCB record an alias. Here it only sets the order.
+            record = DnsSvcbCodec.Read(new DnsWireReader(new byte[] { 0, 1 }.Concat(name).Concat(parameters).ToArray()));
             // The addresses above replace address hints, so hints are not allowed.
             if (addresses.Count == 0 || record.Parameters.ContainsKey(4) || record.Parameters.ContainsKey(6)) {
                 return;
             }
-            resolvers.Add(new DnsNetworkResolver(record.Priority, record.Target, addresses.ToArray(),
+            resolvers.Add(new DnsNetworkResolver((priority[0] << 8) | priority[1], record.Target, addresses.ToArray(),
                 DnsServiceBindingSelection.SelectDnsResolvers(record.Target, new[] { record })));
         } catch (Exception exception) when (exception is DnsClientException or ArgumentException or EndOfStreamException) {
             // The standard asks to ignore an invalid resolver and keep the others.

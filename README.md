@@ -1373,7 +1373,7 @@ Some networks advertise their encrypted resolver through DHCP (DNR, RFC 9463). O
 
 ```csharp
 DnsNetworkResolver[] advertised = await DnsNetworkResolver.DiscoverAsync();
-DnsNetworkResolver? usable = advertised.FirstOrDefault(resolver => resolver.Bindings.Count > 0);
+DnsNetworkResolver? usable = advertised.FirstOrDefault(resolver => resolver.IsSupported);
 if (usable != null) {
     using var encrypted = new ClientX(usable.CreateConfiguration());
 }

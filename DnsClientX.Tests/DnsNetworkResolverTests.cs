@@ -13,15 +13,17 @@ public class DnsNetworkResolverTests {
     /// <summary>One DHCPv4 option can hold several resolvers, and lower priorities come first.</summary>
     [Fact]
     public void DhcpV4OptionHoldsSeveralResolvers() {
-        byte[] option = V4(2, "0A000001 0A000002", DohAndDot).Concat(V4(1, "0A000003", Dot)).Concat(NameOnly(3)).ToArray();
+        byte[] option = V4(2, "0A000001 0A000002", DohAndDot).Concat(V4(0, "0A000003", Dot)).Concat(NameOnly(3)).ToArray();
 
         DnsNetworkResolver[] resolvers = DnsNetworkResolver.ParseDhcpV4(option);
 
-        Assert.Equal(new[] { 1, 2, 3 }, resolvers.Select(resolver => resolver.Priority));
+        Assert.Equal(new[] { 0, 2, 3 }, resolvers.Select(resolver => resolver.Priority));
         Assert.All(resolvers, resolver => Assert.Equal("dns.example", resolver.Name.TrimEnd('.')));
         Assert.Equal(new[] { "10.0.0.1", "10.0.0.2" }, resolvers[1].Addresses.Select(address => address.ToString()));
         Assert.Equal(new[] { ("h2", 8443), ("dot", 8443) }, resolvers[1].Bindings.Select(binding => (binding.Alpn, binding.Port)));
+        Assert.Equal("dot", Assert.Single(resolvers[0].Bindings).Alpn);
         Assert.Empty(resolvers[2].Addresses);
+        Assert.False(resolvers[2].IsSupported);
         Assert.Throws<InvalidOperationException>(() => resolvers[2].CreateConfiguration());
     }
 
@@ -77,11 +79,33 @@ public class DnsNetworkResolverTests {
         configuration = resolver.CreateConfiguration();
         Assert.Equal((DnsRequestFormat.DnsOverHttps, "https://dns.example:8443/dns-query", "10.0.0.1"),
             (configuration.RequestFormat, configuration.BaseUri!.AbsoluteUri, configuration.ConnectionAddress!.ToString()));
+        // HTTP/3 would ignore the address, so the version must not go up.
+        Assert.Equal(System.Net.Http.HttpVersionPolicy.RequestVersionExact, DnsHttpRequestSettings.VersionPolicy(configuration));
 #else
         Assert.Throws<NotSupportedException>(() => resolver.CreateConfiguration(doh));
         Assert.Equal(DnsRequestFormat.DnsOverTLS, resolver.CreateConfiguration().RequestFormat);
 #endif
         Assert.Throws<ArgumentException>(() => resolver.CreateConfiguration(doh, IPAddress.Parse("192.0.2.1")));
+    }
+
+    /// <summary>Transports that this system can't use are reported when the configuration is created.</summary>
+    [Fact]
+    public void UnsupportedTransportIsReported() {
+        DnsNetworkResolver http3 = Assert.Single(DnsNetworkResolver.ParseDhcpV4(V4(1, "0A000001", "0001 0003 02 6833 0007 0010 2F646E732D71756572797B3F646E737D")));
+        Assert.False(http3.IsSupported);
+        Assert.Throws<NotSupportedException>(() => http3.CreateConfiguration(http3.Bindings[0]));
+
+        DnsNetworkResolver quic = Assert.Single(DnsNetworkResolver.ParseDhcpV4(V4(1, "0A000001", "0001 0004 03 646F71")));
+        Assert.Equal(DnsTransportCapabilities.SupportsDnsOverQuic, quic.IsSupported);
+    }
+
+    /// <summary>A link-local address works only with the scope of its interface.</summary>
+    [Fact]
+    public void LinkLocalAddressNeedsItsInterface() {
+        DnsNetworkResolver resolver = DnsNetworkResolver.ParseDhcpV6(Hex("0001 000D" + Name + "0010 FE800000000000000000000000000001" + Dot))!;
+
+        Assert.Throws<InvalidOperationException>(() => resolver.CreateConfiguration());
+        Assert.Equal("fe80::1%7", resolver.CreateConfiguration(address: new IPAddress(resolver.Addresses[0].GetAddressBytes(), 7)).Hostname);
     }
 
     private const string Name = "03646E73 076578616D706C65 00";
