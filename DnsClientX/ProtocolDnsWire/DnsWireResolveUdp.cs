@@ -5,6 +5,12 @@ using System.Threading.Tasks;
 using System.Threading;
 
 namespace DnsClientX {
+    /// <summary>What to do with a received datagram.</summary>
+    internal enum DnsUdpReplyVerdict { Ignore, Accept, Doubtful }
+
+    /// <summary>The datagram that ended an exchange, and whether the query had been sent a second time by then.</summary>
+    internal sealed record DnsUdpExchangeResult(byte[] Message, DnsUdpReplyVerdict Verdict, bool Repeated);
+
     /// <summary>
     /// Performs DNS resolution over UDP using the DNS wire protocol.
     /// </summary>
@@ -28,24 +34,14 @@ namespace DnsClientX {
         internal static async Task<DnsResponse> ResolveWireFormatUdp(string dnsServer, int port, string name, DnsRecordType type, bool requestDnsSec, bool validateDnsSec, bool debug, Configuration endpointConfiguration, int maxRetries, CancellationToken cancellationToken, DnsStreamConnectionPool? streamConnectionPool = null) {
             if (string.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name), "Name is null or empty.");
 
-            var query = DnsWireQueryBuilder.BuildQuery(name, type, requestDnsSec, endpointConfiguration,
-                checkingDisabled: endpointConfiguration.CheckingDisabled || validateDnsSec);
-            var queryBytes = query.SerializeDnsWireFormat();
+            DnsMessage Build(ushort? transactionId, EdnsOption[]? additionalOptions) => DnsWireQueryBuilder.BuildQuery(
+                name, type, requestDnsSec, endpointConfiguration,
+                checkingDisabled: endpointConfiguration.CheckingDisabled || validateDnsSec, transactionId, additionalOptions);
+            // Reject invalid names and options before any network access.
+            Build(null, null).SerializeDnsWireFormat();
 
             if (debug) {
-                // Print the DNS query bytes to the logger
-                Settings.Logger.WriteDebug($"Query Name: " + name + " type: " + type);
-                Settings.Logger.WriteDebug($"Sending query: {BitConverter.ToString(queryBytes)}");
-
-                Settings.Logger.WriteDebug($"Transaction ID: {BitConverter.ToString(queryBytes, 0, 2)}");
-                Settings.Logger.WriteDebug($"Flags: {BitConverter.ToString(queryBytes, 2, 2)}");
-                Settings.Logger.WriteDebug($"Question count: {BitConverter.ToString(queryBytes, 4, 2)}");
-                Settings.Logger.WriteDebug($"Answer count: {BitConverter.ToString(queryBytes, 6, 2)}");
-                Settings.Logger.WriteDebug($"Authority records count: {BitConverter.ToString(queryBytes, 8, 2)}");
-                Settings.Logger.WriteDebug($"Additional records count: {BitConverter.ToString(queryBytes, 10, 2)}");
-                Settings.Logger.WriteDebug($"Question name: {BitConverter.ToString(queryBytes, 12, queryBytes.Length - 12 - 4)}");
-                Settings.Logger.WriteDebug($"Question type: {BitConverter.ToString(queryBytes, queryBytes.Length - 4, 2)}");
-                Settings.Logger.WriteDebug($"Question class: {BitConverter.ToString(queryBytes, queryBytes.Length - 2, 2)}");
+                Settings.Logger.WriteDebug($"Query Name: {name} type: {type}");
             }
 
             var resolution = await DnsServerResolver.ResolveAsync(dnsServer, endpointConfiguration, cancellationToken)
@@ -72,19 +68,21 @@ namespace DnsClientX {
 
             Exception? lastException = null;
             for (int attempt = 1; attempt <= Math.Max(1, maxRetries); attempt++) {
-                UdpClient? udpClient = null;
                 try {
-                    udpClient = SocketBinding.CreateUdpClient(address!.AddressFamily, endpointConfiguration.LocalEndPoint);
-                    var responseBuffer = await SendQueryOverUdp(udpClient, queryBytes, address!, port, endpointConfiguration.TimeOut, cancellationToken, isReply: datagram => IsReplyTo(query, datagram)).ConfigureAwait(false);
+                    DnsUdpProtectedReply reply = await DnsUdpProtectedExchange.QueryAsync(
+                        Build, address!, port, endpointConfiguration, debug, cancellationToken).ConfigureAwait(false);
 
-                    bool usedTcpFallback = endpointConfiguration.UseTcpFallback && IsTruncated(responseBuffer);
+                    bool truncated = endpointConfiguration.UseTcpFallback && IsTruncated(reply.Message);
+                    bool usedTcpFallback = truncated || reply.RetryOverTcp;
                     DnsResponse response;
                     if (!usedTcpFallback) {
-                        response = await DnsWire.DeserializeDnsWireResponse(null, debug, responseBuffer, query).ConfigureAwait(false);
+                        response = await DnsWire.DeserializeDnsWireResponse(null, debug, reply.Message, reply.Query).ConfigureAwait(false);
                     } else {
                         response = await DnsWireResolveTcp.ResolveWireFormatTcp(address.ToString(), port, name, type, requestDnsSec,
                             validateDnsSec, debug, endpointConfiguration, cancellationToken, streamConnectionPool).ConfigureAwait(false);
-                        response.TruncatedUdpResponseBytes = responseBuffer.Length;
+                        if (truncated) {
+                            response.TruncatedUdpResponseBytes = reply.Message.Length;
+                        }
                     }
                     response.AddServerDetails(endpointConfiguration, usedTcpFallback ? Transport.Tcp : Transport.Udp);
                     return response;
@@ -93,8 +91,6 @@ namespace DnsClientX {
                 } catch (Exception ex) {
                     lastException = ex;
                     if (attempt == maxRetries) break;
-                } finally {
-                    udpClient?.Dispose();
                 }
             }
 
@@ -139,27 +135,53 @@ namespace DnsClientX {
         /// <returns>Raw DNS response bytes.</returns>
         internal static async Task<byte[]> SendQueryOverUdp(UdpClient udpClient, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, Func<byte[], bool>? isReply = null) {
             // The caller owns udpClient disposal; keep lifetime management in one place.
-            udpClient.Connect(new IPEndPoint(ipAddress, port));
+            SocketBinding.ConnectUdp(udpClient, new IPEndPoint(ipAddress, port));
+            DnsUdpExchangeResult result = await ExchangeAsync(udpClient, query, query, timeoutMilliseconds,
+                datagram => isReply == null || isReply(datagram) ? DnsUdpReplyVerdict.Accept : DnsUdpReplyVerdict.Ignore,
+                cancellationToken).ConfigureAwait(false);
+            return result.Message;
+        }
 
+        /// <summary>
+        /// Sends a query on a connected socket, once more halfway through the timeout, and waits for an accepted reply.
+        /// A doubtful reply is returned only when no accepted one follows shortly after it.
+        /// </summary>
+        internal static async Task<DnsUdpExchangeResult> ExchangeAsync(UdpClient udpClient, byte[] query, byte[] repeatedQuery,
+            int timeoutMilliseconds, Func<byte[], DnsUdpReplyVerdict> judge, CancellationToken cancellationToken) {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(timeoutMilliseconds);
             Task<UdpReceiveResult>? receive = null;
+            byte[]? doubtful = null;
+            bool repeated = false;
             try {
-                await SendAsync().ConfigureAwait(false);
+                await SendAsync(query).ConfigureAwait(false);
                 Task expired = Task.Delay(Timeout.Infinite, cts.Token);
-                // UDP loses packets. The same query is sent once more halfway, while a late first reply still counts.
-                Task? resend = timeoutMilliseconds >= MinimumTimeoutForResend ? Task.Delay(timeoutMilliseconds / 2, cts.Token) : null;
+                // UDP loses packets. The query is sent once more halfway, while a late first reply still counts. A short
+                // timeout leaves no room for a plain repetition, but a different query may be the only one that is answered.
+                bool resends = timeoutMilliseconds >= MinimumTimeoutForResend || !ReferenceEquals(query, repeatedQuery);
+                Task? resend = resends ? Task.Delay(timeoutMilliseconds / 2, cts.Token) : null;
+                Task? settled = null;
                 receive = ReceiveAsync();
                 while (!cts.IsCancellationRequested) {
-                    Task completed = await Task.WhenAny(receive, resend ?? expired, expired).ConfigureAwait(false);
+                    Task completed = await Task.WhenAny(receive, settled ?? expired, resend ?? expired, expired).ConfigureAwait(false);
                     if (completed == receive) {
                         byte[] datagram = (await receive.ConfigureAwait(false)).Buffer;
                         // A duplicate, late or forged datagram must not replace the reply that is still on its way.
-                        if (isReply == null || isReply(datagram)) return datagram;
+                        DnsUdpReplyVerdict verdict = judge(datagram);
+                        if (verdict == DnsUdpReplyVerdict.Accept) {
+                            return new DnsUdpExchangeResult(datagram, verdict, repeated);
+                        }
+                        if (verdict == DnsUdpReplyVerdict.Doubtful && doubtful == null) {
+                            doubtful = datagram;
+                            settled = Task.Delay(Math.Min(MaximumDoubtfulReplyDelay, timeoutMilliseconds / 8), cts.Token);
+                        }
                         receive = ReceiveAsync();
+                    } else if (completed == settled && !cts.IsCancellationRequested) {
+                        break;
                     } else if (completed == resend && !cts.IsCancellationRequested) {
                         resend = null;
-                        await SendAsync().ConfigureAwait(false);
+                        repeated = true;
+                        await SendAsync(repeatedQuery).ConfigureAwait(false);
                     }
                 }
             } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
@@ -169,18 +191,23 @@ namespace DnsClientX {
                 if (receive != null) ObserveFault(receive);
             }
             cancellationToken.ThrowIfCancellationRequested();
+            if (doubtful != null) {
+                return new DnsUdpExchangeResult(doubtful, DnsUdpReplyVerdict.Doubtful, repeated);
+            }
             throw new TimeoutException("The UDP query timed out.");
 
 #if NET5_0_OR_GREATER
-            Task SendAsync() => udpClient.SendAsync(query, cts.Token).AsTask();
+            Task SendAsync(byte[] message) => udpClient.SendAsync(message, cts.Token).AsTask();
             Task<UdpReceiveResult> ReceiveAsync() => udpClient.ReceiveAsync(cts.Token).AsTask();
 #else
-            Task SendAsync() => udpClient.SendAsync(query, query.Length);
+            Task SendAsync(byte[] message) => udpClient.SendAsync(message, message.Length);
             Task<UdpReceiveResult> ReceiveAsync() => udpClient.ReceiveAsync();
 #endif
         }
 
         private const int MinimumTimeoutForResend = 1000;
+        // Long enough for the real reply when a forged one came first, short enough for the first query to a server.
+        private const int MaximumDoubtfulReplyDelay = 250;
 
         /// <summary>Whether a datagram answers the query: same ID and, where the server repeats it, same question.</summary>
         internal static bool IsReplyTo(DnsMessage query, byte[] datagram) {

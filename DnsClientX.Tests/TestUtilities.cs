@@ -63,6 +63,29 @@ namespace DnsClientX.Tests {
             }
         }
 
+        /// <summary>Repeats the question name with the letter case of the query in a reply for the same name, as DNS servers do.</summary>
+        public static byte[] RepeatQueryName(byte[] query, byte[] response) {
+            int offset = 12;
+            while (query[offset] != 0) {
+                offset += query[offset] + 1;
+            }
+            System.Buffer.BlockCopy(query, 12, response, 12, offset - 12);
+            return response;
+        }
+
+        /// <summary>Reads the DO and CO flags from the OPT record behind the question, or zero without one.</summary>
+        public static uint ReadOptFlags(byte[] query) {
+            if (query[11] == 0) {
+                return 0;
+            }
+            int offset = 12;
+            while (query[offset] != 0) {
+                offset += query[offset] + 1;
+            }
+            offset += 5 + 7;
+            return (uint)((query[offset] << 8) | query[offset + 1]);
+        }
+
         public static byte[] CreateResponseFromQuery(byte[] query, ushort flags = 0x8180) {
             if (query == null || query.Length < 17) throw new System.ArgumentException("A complete one-question DNS query is required.", nameof(query));
             int offset = 12;

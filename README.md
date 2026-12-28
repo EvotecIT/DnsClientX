@@ -323,6 +323,7 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
 - [x] Streams continuous mDNS service additions, changes, goodbyes, and expirations
 - [x] Discovers designated encrypted resolvers with SVCB and verifies their original resolver IP identity
 - [x] Sends atomic RFC 2136 UPDATE batches with name and RRset prerequisites
+- [x] Signs updates with Kerberos (GSS-TSIG) for zones of Active Directory that only accept secure updates
 - [x] Authenticates multi-message AXFR and IXFR transfers with TSIG
 - [x] Accepts explicit DNSSEC trust anchors for private zones
 
@@ -1294,6 +1295,29 @@ Console.WriteLine($"{result.Response.WireMessageLength} response bytes");
 
 `DnsWireQueryClient` validates the source peer, transaction ID, QR/opcode, and echoed question before returning. It preserves the exact request/response bytes for protocol diagnostics while avoiding a second DNS transport implementation in consumers.
 
+It sends the message as given. The cookies, random name case and padding described below apply only to `ClientX` lookups.
+
+#### Protection against forged replies
+
+UDP lookups through `ClientX` are protected by default:
+
+- **DNS cookies** (RFC 7873, RFC 9018): each query carries a random cookie for that server, and a reply with a different one is ignored. The server's own cookie is remembered for the process, and `BADCOOKIE` is retried with the new cookie, then over TCP.
+- **Random name case** (DNS 0x20): `example.com` may be sent as `eXAmPlE.cOm`, and a reply without the right cookie has to repeat it. Responses show the name as you wrote it.
+
+Servers that reject or drop EDNS, stop sending cookies or change the case of names still work. The first lookups can take one more query. When that confirms it, the client leaves that protection out for the next 15 minutes.
+
+Queries over TLS, HTTPS (wire format), gRPC and QUIC are padded to a multiple of 128 bytes (RFC 8467), so their length says less about the name. The default EDNS UDP size is 1232 bytes, which avoids IP fragmentation. Larger answers use TCP. Where TCP port 53 is blocked or `UseTcpFallback` is off, set a larger `UdpBufferSize` to receive them over UDP.
+
+```csharp
+using var client = new ClientX("192.0.2.53", DnsRequestFormat.DnsOverUDP);
+client.EndpointConfiguration.UseDnsCookies = false;
+client.EndpointConfiguration.RandomizeQueryNameCase = false;
+client.EndpointConfiguration.PadEncryptedQueries = false; // DNS over QUIC always pads
+client.EndpointConfiguration.UdpBufferSize = 4096;
+```
+
+`EdnsOptions` with a `Cookie` or `PaddingLength` sends those values instead. `EdnsOptions { EnableEdns = false }` turns off automatic cookies and padding.
+
 #### Root Server Queries
 ```csharp
 var response = await ClientX.QueryDns("google.com", DnsRecordType.A,
@@ -1527,6 +1551,28 @@ await client.UpdateRecordsAsync(batch);
 RFC 2136 wire updates require an explicit UDP/TCP-configured endpoint and are sent over TCP. Built-in profiles, including `DnsEndpoint.System`, `DnsEndpoint.SystemTcp`, and `DnsEndpoint.RootServer`, are rejected before sending an update. Create `ClientX` or `Configuration` with the authoritative server's hostname or IP address, or use `ClientXBuilder.WithHostname` with a UDP/TCP request format. To migrate from OS resolver targeting, choose the zone's authoritative update server explicitly; the operating system's configured resolver may only be a recursive server. DnsClientX does not discover the zone's UPDATE target or verify that the supplied endpoint is authoritative.
 
 DoH, DoT, DoQ, and mDNS are not silently reinterpreted as plaintext update endpoints. When a `TsigKey` is configured, DnsClientX signs the request and requires a valid chained TSIG on the response. The separate JSON POST update mode is a proprietary custom-endpoint API and does not support TSIG.
+
+#### Secure updates to Active Directory
+
+Zones of Active Directory usually accept only secure dynamic updates. Set `GssTsig` to sign updates with a Kerberos login (GSS-TSIG, RFC 3645):
+
+```csharp
+var configuration = new Configuration("dc01.example.com", DnsRequestFormat.DnsOverTCP) {
+    GssTsig = new GssTsigOptions()
+};
+using var client = new ClientX(configuration);
+await client.UpdateRecordAsync("example.com", "www.example.com", DnsRecordType.A, "192.0.2.1");
+```
+
+```powershell
+Invoke-DnsUpdate -Zone example.com -Server dc01.example.com -Name www.example.com -Type A -Data 192.0.2.1 -Kerberos
+```
+
+- The current account is used unless `Credential` is set. The DNS server decides what that account can change.
+- Kerberos needs the host name of the server. When the endpoint is an IP address, set `GssTsigOptions.ServerName` or `-KerberosServerName`.
+- The server has to prove its identity, and NTLM is never used. An update is reported as successful only when its reply is signed.
+- Each update logs in separately. Use `DnsUpdateBatch` for several changes.
+- On Linux and macOS this needs .NET 10 and the system Kerberos libraries.
 
 ### Multicast DNS (mDNS)
 ```csharp

@@ -210,7 +210,8 @@ namespace DnsClientX {
         public object[]? TypedAdditional { get; internal set; }
 
         /// <summary>Gets an independent copy of the complete original wire message, or null for JSON-only responses.</summary>
-        /// <remarks>The message retains all received sections, including records omitted by an answer projection.</remarks>
+        /// <remarks>The message retains all received sections, including records omitted by an answer projection. When the
+        /// UDP query used random letter case, the queried name is spelled as it was requested.</remarks>
         [JsonIgnore]
         public byte[]? RawWireMessage => WireMessage == null || WireMessage.Length == 0 ? null : (byte[])WireMessage.Clone();
 

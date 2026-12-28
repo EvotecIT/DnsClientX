@@ -68,39 +68,39 @@ namespace DnsClientX {
         /// </summary>
         BadVersion = 16,
         /// <summary>
-        /// The TSIG signature failed to validate.
+        /// The TSIG signature failed to validate. TSIG records use the same number as <see cref="BadVersion"/>.
         /// </summary>
-        BadSignature = 17,
+        BadSignature = 16,
         /// <summary>
         /// The key used for the query was not recognized.
         /// </summary>
-        BadKey = 18,
+        BadKey = 17,
         /// <summary>
         /// The signature is outside the valid time window.
         /// </summary>
-        BadTime = 19,
+        BadTime = 18,
         /// <summary>
         /// The TKEY mode is not valid.
         /// </summary>
-        BadMode = 20,
+        BadMode = 19,
         /// <summary>
         /// The key name is duplicated.
         /// </summary>
-        BadName = 21,
+        BadName = 20,
         /// <summary>
         /// The algorithm used for the query is not supported.
         /// </summary>
-        BadAlgorithm = 22,
+        BadAlgorithm = 21,
         /// <summary>
         /// The message was truncated in a way that is not allowed.
         /// </summary>
-        BadTruncation = 23,
+        BadTruncation = 22,
         /// <summary>
         /// The server cookie is either bad or missing.
         /// </summary>
-        BadCookie = 24
+        BadCookie = 23
 
-        // 25-3840 are unassigned
+        // 24-3840 are unassigned
         // 3841-4095 are reserved for Private Use
         // 4096-65534 are unassigned
         // 65535 is reserved

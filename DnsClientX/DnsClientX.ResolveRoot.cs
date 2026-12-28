@@ -565,8 +565,9 @@ namespace DnsClientX {
                 Port = port,
                 UseTcpFallback = true,
                 RecursionDesired = false,
-                EnableEdns = requestDnsSec,
-                EdnsOptions = new EdnsOptions { EnableEdns = requestDnsSec, CompactAnswersOk = compactAnswersOk },
+                UseDnsCookies = EndpointConfiguration.UseDnsCookies && (EndpointConfiguration.EdnsOptions?.EnableEdns ?? true),
+                RandomizeQueryNameCase = EndpointConfiguration.RandomizeQueryNameCase,
+                EdnsOptions = requestDnsSec ? new EdnsOptions { CompactAnswersOk = compactAnswersOk } : null,
                 TimeOut = EndpointConfiguration.TimeOut,
                 LocalEndPoint = EndpointConfiguration.LocalEndPoint == null
                     ? null

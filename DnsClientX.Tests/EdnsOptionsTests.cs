@@ -170,7 +170,8 @@ namespace DnsClientX.Tests {
                 byte[] query = await udpTask;
                 Assert.Equal(DnsResponseCode.NoError, response.Status);
                 Assert.Empty(response.Error);
-                Assert.Equal(0, (query[10] << 8) | query[11]);
+                // Only the automatic DNS cookie is left.
+                Assert.Equal(new ushort[] { 10 }, ReadOptOptions(query, "example.com").Keys);
             } finally {
                 cts.Cancel();
                 await udpTask;

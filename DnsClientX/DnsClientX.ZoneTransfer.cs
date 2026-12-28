@@ -110,7 +110,7 @@ namespace DnsClientX {
             byte[] queryBytes = query.SerializeDnsWireFormat();
             byte[]? requestMac = null;
             if (queryConfiguration.TsigKey != null) {
-                DnsTsigSignedMessage signedQuery = DnsTsig.Sign(queryBytes, query.TransactionId, queryConfiguration.TsigKey);
+                DnsTsigSignedMessage signedQuery = DnsTsig.Sign(queryBytes, query.TransactionId, queryConfiguration.TsigKey!);
                 queryBytes = signedQuery.WireData;
                 requestMac = signedQuery.Mac;
             }

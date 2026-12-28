@@ -16,11 +16,13 @@ public sealed class CookieOption : EdnsOption {
     /// </summary>
     public const int MaxCookieLength = 40;
 
+    internal const ushort OptionCode = 10;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="CookieOption"/> class.
     /// </summary>
     /// <param name="data">Cookie bytes to include in the option.</param>
-    public CookieOption(byte[] data) : base(10) {
+    public CookieOption(byte[] data) : base(OptionCode) {
         if (data == null) {
             throw new ArgumentNullException(nameof(data));
         }
@@ -31,6 +33,13 @@ public sealed class CookieOption : EdnsOption {
 
         Data = new byte[data.Length];
         Array.Copy(data, Data, data.Length);
+    }
+
+    /// <summary>Combines the client cookie with the server cookie from an earlier reply, when there is one.</summary>
+    internal CookieOption(DnsUdpCookie cookie) : base(OptionCode) {
+        Data = new byte[cookie.Client.Length + (cookie.Server?.Length ?? 0)];
+        cookie.Client.CopyTo(Data, 0);
+        cookie.Server?.CopyTo(Data, cookie.Client.Length);
     }
 
     /// <summary>

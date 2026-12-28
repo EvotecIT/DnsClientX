@@ -25,7 +25,7 @@ namespace DnsClientX {
         internal static async Task<DnsResponse> ResolveWireFormatHttp3(this HttpClient client, string name,
             DnsRecordType type, bool requestDnsSec, bool validateDnsSec, bool debug,
             Configuration endpointConfiguration, CancellationToken cancellationToken) {
-            var dnsMessage = DnsWireQueryBuilder.BuildQuery(name, type, requestDnsSec, endpointConfiguration,
+            var dnsMessage = DnsWireQueryBuilder.BuildEncryptedQuery(name, type, requestDnsSec, endpointConfiguration,
                 checkingDisabled: endpointConfiguration.CheckingDisabled || validateDnsSec);
             var base64UrlDnsMessage = dnsMessage.ToBase64Url();
             Uri requestUri = DnsHttpRequestUri.Build(endpointConfiguration, "dns=" + base64UrlDnsMessage);

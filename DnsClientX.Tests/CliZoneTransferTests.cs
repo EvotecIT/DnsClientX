@@ -270,7 +270,7 @@ namespace DnsClientX.Tests {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             Task discoveryTask = RunDiscoveryServerAsync(udp, buffer => {
                 (ushort id, string questionName, DnsRecordType questionType) = ParseQuestion(buffer);
-                Assert.Equal("example.com", questionName);
+                Assert.Equal("example.com", questionName, ignoreCase: true);
                 Assert.Equal(DnsRecordType.NS, questionType);
                 return BuildNsResponse(id, questionName, ("ns1.example.com", "127.0.0.1"));
             }, cts.Token);
@@ -319,7 +319,7 @@ namespace DnsClientX.Tests {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             Task discoveryTask = RunDiscoveryServerAsync(udp, buffer => {
                 (ushort id, string questionName, DnsRecordType questionType) = ParseQuestion(buffer);
-                Assert.Equal("example.com", questionName);
+                Assert.Equal("example.com", questionName, ignoreCase: true);
                 Assert.Equal(DnsRecordType.NS, questionType);
                 return BuildNsResponse(id, questionName, ("ns1.example.com", "127.0.0.1"));
             }, cts.Token);

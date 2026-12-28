@@ -3278,6 +3278,18 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
     <command:syntax>
       <command:syntaxItem parameterSetName="Record">
         <maml:name>Invoke-DnsUpdate</maml:name>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>Credential</maml:name>
+          <maml:description>
+            <maml:para>Account for Kerberos. By default the current account is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">PSCredential</command:parameterValue>
+          <dev:type>
+            <maml:name>PSCredential</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="4" aliases="none">
           <maml:name>Data</maml:name>
           <maml:description>
@@ -3310,6 +3322,30 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
           <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
           <dev:type>
             <maml:name>SwitchParameter</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>Kerberos</maml:name>
+          <maml:description>
+            <maml:para>Signs the update with a Kerberos login (GSS-TSIG), as secure updates of Active Directory need. Server must be the host name of the DNS server, unless KerberosServerName is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>KerberosServerName</maml:name>
+          <maml:description>
+            <maml:para>Host name of the DNS server for Kerberos, when Server is an address or another name for it.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">String</command:parameterValue>
+          <dev:type>
+            <maml:name>String</maml:name>
             <maml:uri />
           </dev:type>
           <dev:defaultValue>None</dev:defaultValue>
@@ -3517,6 +3553,42 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
           <dev:defaultValue>None</dev:defaultValue>
         </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>Credential</maml:name>
+          <maml:description>
+            <maml:para>Account for Kerberos. By default the current account is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">PSCredential</command:parameterValue>
+          <dev:type>
+            <maml:name>PSCredential</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>Kerberos</maml:name>
+          <maml:description>
+            <maml:para>Signs the update with a Kerberos login (GSS-TSIG), as secure updates of Active Directory need. Server must be the host name of the DNS server, unless KerberosServerName is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>KerberosServerName</maml:name>
+          <maml:description>
+            <maml:para>Host name of the DNS server for Kerberos, when Server is an address or another name for it.</maml:para>
+          </maml:description>
+          <command:parameterValue required="false" variableLength="false">String</command:parameterValue>
+          <dev:type>
+            <maml:name>String</maml:name>
+            <maml:uri />
+          </dev:type>
+          <dev:defaultValue>None</dev:defaultValue>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Port</maml:name>
           <maml:description>
             <maml:para>Port number to use. Defaults to 53.</maml:para>
@@ -3589,6 +3661,18 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
         </dev:type>
         <dev:defaultValue>None</dev:defaultValue>
       </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>Credential</maml:name>
+        <maml:description>
+          <maml:para>Account for Kerberos. By default the current account is used.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">PSCredential</command:parameterValue>
+        <dev:type>
+          <maml:name>PSCredential</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="4" aliases="none">
         <maml:name>Data</maml:name>
         <maml:description>
@@ -3621,6 +3705,30 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
         <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
         <dev:type>
           <maml:name>SwitchParameter</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>Kerberos</maml:name>
+        <maml:description>
+          <maml:para>Signs the update with a Kerberos login (GSS-TSIG), as secure updates of Active Directory need. Server must be the host name of the DNS server, unless KerberosServerName is used.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
+          <maml:uri />
+        </dev:type>
+        <dev:defaultValue>None</dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>KerberosServerName</maml:name>
+        <maml:description>
+          <maml:para>Host name of the DNS server for Kerberos, when Server is an address or another name for it.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">String</command:parameterValue>
+        <dev:type>
+          <maml:name>String</maml:name>
           <maml:uri />
         </dev:type>
         <dev:defaultValue>None</dev:defaultValue>
@@ -3824,6 +3932,13 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
         <dev:code>Invoke-DnsUpdate -Zone example.com -Server 127.0.0.1 -Name www.example.com -Type A -Data 192.0.2.10 -DeleteValue</dev:code>
         <dev:remarks>
           <maml:para>Delete one value while preserving the rest of the RRset</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>EXAMPLE 4</maml:title>
+        <dev:code>Invoke-DnsUpdate -Zone example.com -Server dc01.example.com -Name www.example.com -Type A -Data 192.0.2.10 -Kerberos</dev:code>
+        <dev:remarks>
+          <maml:para>Update a zone of Active Directory that only allows secure updates</maml:para>
         </dev:remarks>
       </command:example>
     </command:examples>

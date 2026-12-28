@@ -8,7 +8,7 @@ namespace DnsClientX;
 public readonly record struct DnsMessageOptions(
     bool RequestDnsSec = false,
     bool EnableEdns = false,
-    int UdpBufferSize = 4096,
+    int UdpBufferSize = Configuration.DefaultEdnsUdpBufferSize,
     EdnsClientSubnetOption? Subnet = null,
     bool CheckingDisabled = false,
     IEnumerable<EdnsOption>? Options = null,

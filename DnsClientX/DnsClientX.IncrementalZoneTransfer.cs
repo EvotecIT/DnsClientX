@@ -54,7 +54,7 @@ namespace DnsClientX {
             byte[] queryBytes = query.WireData;
             byte[]? requestMac = null;
             if (configuration.TsigKey != null) {
-                DnsTsigSignedMessage signed = DnsTsig.Sign(queryBytes, query.TransactionId, configuration.TsigKey);
+                DnsTsigSignedMessage signed = DnsTsig.Sign(queryBytes, query.TransactionId, configuration.TsigKey!);
                 queryBytes = signed.WireData;
                 requestMac = signed.Mac;
             }

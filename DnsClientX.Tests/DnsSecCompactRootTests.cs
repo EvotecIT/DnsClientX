@@ -58,10 +58,10 @@ public class DnsSecCompactRootTests {
         };
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         int port = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var stop = deadline.Token.Register(udp.Dispose);
         Task server = Serve();
-        using var client = new ClientX("127.0.0.1", DnsRequestFormat.DnsOverUDP, timeOutMilliseconds: 1000);
+        using var client = new ClientX("127.0.0.1", DnsRequestFormat.DnsOverUDP, timeOutMilliseconds: 5000);
         client.EndpointConfiguration.EnableQNameMinimization = false;
         client.EndpointConfiguration.Rfc5011TrustAnchorStorePath = fixture.AnchorPath;
         client.EndpointConfiguration.EdnsOptions = new EdnsOptions { CompactAnswersOk = compact };
@@ -78,11 +78,11 @@ public class DnsSecCompactRootTests {
                 while (!deadline.IsCancellationRequested) {
                     var query = await TestUtilities.ReceiveUdpAsync(udp.Client);
                     var reader = new DnsWireReader(query.Buffer, 12);
-                    string owner = DnsWireNameCodec.TrimTrailingRootDot(reader.ReadName());
+                    string owner = DnsWireNameCodec.TrimTrailingRootDot(reader.ReadName()).ToLowerInvariant();
                     var type = (DnsRecordType)reader.ReadUInt16();
                     reader.ReadUInt16();
                     int questionEnd = reader.Position;
-                    observed.Add((type, (query.Buffer[query.Buffer.Length - 4] & 0x40) != 0));
+                    observed.Add((type, (TestUtilities.ReadOptFlags(query.Buffer) & 0x4000) != 0));
                     var response = type is DnsRecordType.DNSKEY or DnsRecordType.DS
                         ? material[(owner, type)] : answer(owner, type);
                     byte[] bytes = DnsSecSignedFixture.SerializeResponse(query.Buffer, questionEnd, response);

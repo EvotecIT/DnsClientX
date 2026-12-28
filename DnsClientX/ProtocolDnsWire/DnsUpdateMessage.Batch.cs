@@ -16,7 +16,7 @@ internal static partial class DnsUpdateMessage {
         internal byte[] Data { get; }
     }
 
-    internal static DnsUpdateRequestMessage CreateBatchMessage(DnsUpdateBatch batch, TsigKey? key = null) =>
+    internal static DnsUpdateRequestMessage CreateBatchMessage(DnsUpdateBatch batch, DnsTsigAuthenticator? key = null) =>
         SerializeEntries(batch.Zone, PrerequisiteEntries(batch), OperationEntries(batch), key);
 
     private static IEnumerable<UpdateEntry> PrerequisiteEntries(DnsUpdateBatch batch) {
@@ -73,7 +73,7 @@ internal static partial class DnsUpdateMessage {
     }
 
     private static DnsUpdateRequestMessage SerializeEntries(string zone, IEnumerable<UpdateEntry> prerequisites,
-        IEnumerable<UpdateEntry> operations, TsigKey? key) {
+        IEnumerable<UpdateEntry> operations, DnsTsigAuthenticator? key) {
         zone = DnsWireNameCodec.Normalize(zone);
         ushort transactionId = CreateTransactionId();
         using var stream = new MemoryStream();
