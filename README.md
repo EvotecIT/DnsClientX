@@ -946,6 +946,14 @@ foreach (var record in response.GetTypedAnswers<MxRecord>()) {
 | DS          | `DsRecord`                                            | `KeyTag`, `Algorithm`, `DigestType`, `Digest`                       |
 | NAPTR       | `NaptrRecord`                                         | `Order`, `Preference`, `Flags`, `Services`, `Regexp`, `Replacement` |
 | LOC         | `LocRecord`                                           | `Latitude`, `Longitude`, `Altitude`, `Size`, etc.                   |
+| SMIMEA      | `SmimeaRecord`                                        | `CertificateUsage`, `Selector`, `MatchingType`, `AssociationData`   |
+| SSHFP       | `SshfpRecord`                                         | `Algorithm`, `FingerprintType`, `Fingerprint`                       |
+| URI         | `UriRecord`                                           | `Priority`, `Weight`, `Target`                                      |
+| HINFO       | `HinfoRecord`                                         | `Cpu`, `OperatingSystem`                                            |
+| OPENPGPKEY  | `OpenPgpKeyRecord`                                    | `PublicKey` (Base64)                                                |
+| CERT        | `CertRecord`                                          | `CertificateType`, `KeyTag`, `Algorithm`, `Certificate` (Base64)    |
+| CDS         | `CdsRecord`                                           | `KeyTag`, `Algorithm`, `DigestType`, `Digest`, `IsDeleteRequest`    |
+| CDNSKEY     | `CdnsKeyRecord`                                       | `Flags`, `Protocol`, `Algorithm`, `PublicKey`, `IsDeleteRequest`    |
 | SVCB, HTTPS | `SvcbRecord`                                          | `Priority`, `Target`, `Alpn`, `Port`, address hints, ECH, `Parameters` |
 
 With `typedRecords: true`, `TypedAnswers`, `TypedAuthorities`, and `TypedAdditional` use the same parsers and TXT parsing option. SVCB and HTTPS share an immutable model and a canonical presentation across wire and JSON responses. Unknown service parameters retain their numeric keys and exact byte values in `Parameters`.

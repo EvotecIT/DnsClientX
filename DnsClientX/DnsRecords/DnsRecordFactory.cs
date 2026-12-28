@@ -14,6 +14,7 @@ public static class DnsRecordFactory {
     /// <returns>A typed record, or an <see cref="UnknownRecord"/> preserving unsupported or malformed data.</returns>
     public static object? Create(DnsAnswer answer, bool parseTypedTxtRecords = false) {
         string data = answer.Data;
+        if (answer.Type is DnsRecordType.OPENPGPKEY or DnsRecordType.CERT) return CreateBinary(answer.Type, data);
         if (data.TrimStart().StartsWith("\\#", StringComparison.Ordinal)) return new UnknownRecord(data);
         switch (answer.Type) {
             case DnsRecordType.A:
@@ -125,6 +126,55 @@ public static class DnsRecordFactory {
                         DnsWireNameCodec.TrimTrailingRootDot(replacement));
                 }
                 break;
+            case DnsRecordType.SMIMEA:
+                var smimea = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (smimea.Length == 4 &&
+                    byte.TryParse(smimea[0], out var smimeaUsage) &&
+                    byte.TryParse(smimea[1], out var smimeaSelector) &&
+                    byte.TryParse(smimea[2], out var smimeaMatching)) {
+                    return new SmimeaRecord(smimeaUsage, smimeaSelector, smimeaMatching, smimea[3]);
+                }
+                break;
+            case DnsRecordType.SSHFP:
+                var sshfp = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (sshfp.Length == 3 &&
+                    byte.TryParse(sshfp[0], out var sshAlgorithm) &&
+                    byte.TryParse(sshfp[1], out var fingerprintType)) {
+                    return new SshfpRecord(sshAlgorithm, fingerprintType, sshfp[2]);
+                }
+                break;
+            case DnsRecordType.CDS:
+                var cds = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (cds.Length == 4 &&
+                    ushort.TryParse(cds[0], out var cdsKeyTag) &&
+                    Enum.TryParse<DnsKeyAlgorithm>(cds[1], true, out var cdsAlgorithm) &&
+                    byte.TryParse(cds[2], out var cdsDigestType)) {
+                    return new CdsRecord(cdsKeyTag, cdsAlgorithm, cdsDigestType, cds[3]);
+                }
+                break;
+            case DnsRecordType.CDNSKEY:
+                var cdnskey = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (cdnskey.Length == 4 &&
+                    ushort.TryParse(cdnskey[0], out var cdnskeyFlags) &&
+                    byte.TryParse(cdnskey[1], out var cdnskeyProtocol) &&
+                    Enum.TryParse<DnsKeyAlgorithm>(cdnskey[2], true, out var cdnskeyAlgorithm)) {
+                    return new CdnsKeyRecord(cdnskeyFlags, cdnskeyProtocol, cdnskeyAlgorithm, cdnskey[3]);
+                }
+                break;
+            case DnsRecordType.URI:
+                var uri = DnsPresentationFormat.Tokenize(data, out bool uriComplete);
+                if (uriComplete && uri.Count == 3 &&
+                    ushort.TryParse(uri[0].Value, out var uriPriority) &&
+                    ushort.TryParse(uri[1].Value, out var uriWeight)) {
+                    return new UriRecord(uriPriority, uriWeight, DnsPresentationFormat.Unescape(uri[2].Value));
+                }
+                break;
+            case DnsRecordType.HINFO:
+                var hinfo = DnsPresentationFormat.Tokenize(data, out bool hinfoComplete);
+                if (hinfoComplete && hinfo.Count == 2) {
+                    return new HinfoRecord(DnsPresentationFormat.Unescape(hinfo[0].Value), DnsPresentationFormat.Unescape(hinfo[1].Value));
+                }
+                break;
             case DnsRecordType.DNAME:
                 return new DnameRecord(DnsWireNameCodec.TrimTrailingRootDot(data));
             case DnsRecordType.LOC:
@@ -138,5 +188,53 @@ public static class DnsRecordFactory {
                 return new UnknownRecord(data);
         }
         return new UnknownRecord(data);
+    }
+
+    /// <summary>Parses types that arrive as generic RFC 3597 data from the wire and as Base64 text from zone files and JSON.</summary>
+    private static object CreateBinary(DnsRecordType type, string data) {
+        if (data.TrimStart().StartsWith("\\#", StringComparison.Ordinal)) {
+            if (!DnsPresentationFormat.TryDecodeRfc3597(data, out byte[] rdata)) return new UnknownRecord(data);
+            if (type == DnsRecordType.OPENPGPKEY && rdata.Length > 0) return new OpenPgpKeyRecord(Convert.ToBase64String(rdata));
+            if (type == DnsRecordType.CERT && rdata.Length > 5) {
+                return new CertRecord((ushort)((rdata[0] << 8) | rdata[1]), (ushort)((rdata[2] << 8) | rdata[3]),
+                    (DnsKeyAlgorithm)rdata[4], Convert.ToBase64String(rdata, 5, rdata.Length - 5));
+            }
+            return new UnknownRecord(data);
+        }
+
+        string[] fields = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        int first = type == DnsRecordType.CERT ? 3 : 0;
+        if (fields.Length <= first) return new UnknownRecord(data);
+        string encoded = string.Concat(fields.Skip(first));
+        try {
+            if (Base64Text.Decode(encoded).Length == 0) return new UnknownRecord(data);
+        } catch (FormatException) {
+            return new UnknownRecord(data);
+        }
+        if (type == DnsRecordType.OPENPGPKEY) return new OpenPgpKeyRecord(encoded);
+        return TryParseCertificateType(fields[0], out ushort certificateType)
+            && ushort.TryParse(fields[1], out ushort keyTag)
+            && Enum.TryParse(fields[2], true, out DnsKeyAlgorithm algorithm)
+            && (int)algorithm is >= 0 and <= byte.MaxValue
+            ? new CertRecord(certificateType, keyTag, algorithm, encoded)
+            : new UnknownRecord(data);
+    }
+
+    private static bool TryParseCertificateType(string value, out ushort type) {
+        // RFC 4398, section 2.1.
+        type = value.ToUpperInvariant() switch {
+            "PKIX" => 1,
+            "SPKI" => 2,
+            "PGP" => 3,
+            "IPKIX" => 4,
+            "ISPKI" => 5,
+            "IPGP" => 6,
+            "ACPKIX" => 7,
+            "IACPKIX" => 8,
+            "URI" => 253,
+            "OID" => 254,
+            _ => 0
+        };
+        return type != 0 || ushort.TryParse(value, out type);
     }
 }

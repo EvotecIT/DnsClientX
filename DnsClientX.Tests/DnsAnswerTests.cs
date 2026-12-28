@@ -108,7 +108,14 @@ namespace DnsClientX.Tests {
         public void OpaquePayloadKeepsCase(DnsRecordType type, string raw) {
             var answer = new DnsAnswer { Type = type, DataRaw = raw };
             Assert.Equal(raw, answer.Data);
-            Assert.Equal(raw, Assert.IsType<UnknownRecord>(answer.TypedRecord).Data);
+            string typed = answer.TypedRecord switch {
+                UriRecord uri => uri.Target,
+                HinfoRecord hinfo => hinfo.Cpu + "\" \"" + hinfo.OperatingSystem,
+                object other => Assert.IsType<UnknownRecord>(other).Data,
+                _ => string.Empty
+            };
+            Assert.NotEmpty(typed);
+            Assert.Contains(typed, raw);
         }
 
         /// <summary>Typed NAPTR respects quoted spaces, escaped quotes, and the root replacement.</summary>
