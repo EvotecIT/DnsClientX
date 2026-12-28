@@ -133,6 +133,37 @@ public class ParallelStreamQueryTests {
         Assert.True(server.Accepted > 1);
     }
 
+    /// <summary>An extra connection that never opens, or that the server never serves, leaves time for the first one.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HangingConnectionFallsBackToTheFirst(bool opens) {
+        var tried = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new StreamServer(async (stream, number) => {
+            if (number > 1) {
+                await Task.Delay(Timeout.Infinite);
+            }
+            while (true) {
+                _ = AnswerAfterAsync(tried.Task, stream, await StreamServer.ReadAsync(stream));
+            }
+        });
+        int attempts = 0;
+        using var pool = new DnsStreamConnectionPool(connectOverride: async (client, address, port, _, token) => {
+            if (Interlocked.Increment(ref attempts) > 1) {
+                tried.TrySetResult(true);
+                if (!opens) {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+            }
+            await client.ConnectAsync(address, port);
+        });
+
+        byte[][] replies = await Task.WhenAll(Enumerable.Range(1, 40).Select(id => Query(pool, server.Port, id)));
+
+        Assert.Equal(Enumerable.Range(1, 40), replies.Select(reply => (reply[0] << 8) | reply[1]));
+        Assert.True(attempts > 1);
+    }
+
     /// <summary>When every shared connection goes silent at once, for example after sleep, the next lookups still succeed.</summary>
     [Fact]
     public async Task EverySilentConnectionIsReplaced() {

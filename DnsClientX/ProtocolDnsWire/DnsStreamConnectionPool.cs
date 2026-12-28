@@ -77,7 +77,9 @@ namespace DnsClientX {
                     || !TryDetachSilentConnection(route, out DnsStreamConnection? silent)) {
                     return await first.ConfigureAwait(false);
                 }
-                second = SendAsync(silent!.Key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
+                // An extra connection that did not open or answer may be one the server does not serve. The first one does.
+                PoolKey secondKey = silent!.WasConnectedBefore(route.Started) ? silent.Key : silent.Key.WithSlot(0);
+                second = SendAsync(secondKey, query, timeoutMilliseconds, cancellationToken, deadline.Token,
                     waitForCanceledQueryDrain, secondRoute);
                 ObserveFault(first);
                 ObserveFault(second);
@@ -219,7 +221,8 @@ namespace DnsClientX {
         private bool TryDetachSilentConnection(QueryRoute route, out DnsStreamConnection? connection) {
             connection = route.Connection;
             // A fixed local port allows only one connection.
-            if (connection == null || connection.Key.LocalPort != 0 || !connection.WasConnectedBefore(route.Started)
+            if (connection == null || connection.Key.LocalPort != 0
+                || (connection.Key.Slot == 0 && !connection.WasConnectedBefore(route.Started))
                 || connection.HasReceivedSince(route.Started)) {
                 return false;
             }
