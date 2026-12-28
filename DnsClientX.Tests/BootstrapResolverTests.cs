@@ -112,7 +112,8 @@ public sealed class BootstrapResolverTests : IDisposable {
     [Fact]
     public async Task BootstrapCancellationDoesNotCancelAnotherWaiter() {
         await using var server = new BootstrapDnsServer { GateBootstrap = true };
-        var configuration = new Configuration("endpoint.bootstrap.invalid", DnsRequestFormat.DnsOverUDP) { TimeOut = 1000, BootstrapResolver = server.Endpoint() };
+        // A query is sent again after half the timeout. A short one lets a busy computer reach that before the server answers.
+        var configuration = new Configuration("endpoint.bootstrap.invalid", DnsRequestFormat.DnsOverUDP) { TimeOut = 10000, BootstrapResolver = server.Endpoint() };
         using var cancel = new CancellationTokenSource();
         var canceled = DnsServerResolver.ResolveAsync("endpoint.bootstrap.invalid", configuration, cancel.Token);
         await server.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
