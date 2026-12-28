@@ -87,9 +87,9 @@ namespace DnsClientX {
                     // runs until its reply or deadline.
                     return response;
                 }
-                deadline.Cancel();
-                // The canceled copy settles at once.
-                await Task.WhenAny(first).ConfigureAwait(false);
+                // The first copy is not canceled either: its connection may work again, or it may already be on the
+                // shared one. It only stops trying again.
+                route.Superseded = true;
                 if (!silent!.HasReceivedSince(route.Started)) {
                     // The new connection answered and the old one is still silent. Its other queries move over too.
                     silent.Retire(new DnsStreamConnectionException("The DNS stream connection stopped answering."));
@@ -145,6 +145,7 @@ namespace DnsClientX {
                     connection.Retire(exception);
                     TryRemoveConnection(key, connection);
                     if (dedicated
+                        || route.Superseded
                         || attempt == maximumAttempts
                         || (attempt == maximumAttempts - 1 && !connection.WasConnected)
                         || deadlineToken.IsCancellationRequested
@@ -205,10 +206,17 @@ namespace DnsClientX {
         private sealed class QueryRoute {
             private DnsStreamConnection? _connection;
             private Task? _abandonedQuery;
+            private int _superseded;
             internal long Started { get; } = Stopwatch.GetTimestamp();
             internal DnsStreamConnection? Connection {
                 get => Volatile.Read(ref _connection);
                 set => Volatile.Write(ref _connection, value);
+            }
+
+            /// <summary>Whether another copy was answered, so this one must not be sent again.</summary>
+            internal bool Superseded {
+                get => Volatile.Read(ref _superseded) != 0;
+                set => Volatile.Write(ref _superseded, value ? 1 : 0);
             }
 
             /// <summary>Completes when the abandoned query was answered late or its connection was retired.</summary>
@@ -219,7 +227,7 @@ namespace DnsClientX {
         }
 
         /// <summary>
-        /// Hands out one query that its caller abandoned, as a task that completes when it is answered late or its
+        /// Hands out one query that was abandoned outside the scope of a running lookup, as a task that completes when it is answered late or its
         /// connection is retired. Each query is handed out once.
         /// </summary>
         internal Task? TakeAbandonedQuery() {
@@ -230,6 +238,9 @@ namespace DnsClientX {
         }
 
         private void TrackAbandonedQuery(Task ending) {
+            if (AbandonedQueryScope.TryAdd(ending)) {
+                return;
+            }
             _abandoned[ending] = 0;
             _ = ending.ContinueWith(task => _abandoned.TryRemove(task, out _), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);

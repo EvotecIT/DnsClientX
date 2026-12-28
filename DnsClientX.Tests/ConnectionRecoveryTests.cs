@@ -118,6 +118,127 @@ public sealed class ConnectionRecoveryTests {
         Assert.Same(slot, await Task.WhenAny(slot!, Task.Delay(timeout * 4)));
     }
 
+    /// <summary>With one slot per server, a waiting lookup is sent only after both unanswered copies have ended.</summary>
+    [Fact]
+    public async Task WaitingLookupIsHeldUntilBothCopiesEnd() {
+        var answerCopy = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var copyAnswered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closeFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var next = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new TcpServer(async (connection, _, stream, token) => {
+            byte[] query = await TcpServer.ReadAsync(stream, token);
+            if (connection == 1) {
+                await TcpServer.AnswerAsync(stream, query, token);
+                await TcpServer.ReadAsync(stream, token);
+                await closeFirst.Task;
+                return;
+            }
+            if (connection == 2) {
+                await answerCopy.Task;
+                await TcpServer.AnswerAsync(stream, query, token);
+                copyAnswered.TrySetResult(true);
+                query = await TcpServer.ReadAsync(stream, token);
+            }
+            next.TrySetResult(true);
+            await TcpServer.AnswerAsync(stream, query, token);
+            await TcpServer.ReadAsync(stream, token);
+        });
+        using var resolver = new DnsMultiResolver(new[] {
+            new DnsResolverEndpoint { Host = "127.0.0.1", Port = server.Port, Transport = Transport.Tcp }
+        }, new MultiResolverOptions { PerEndpointMaxInFlight = 1, DefaultTimeout = TimeSpan.FromSeconds(3) });
+        Assert.Equal(DnsResponseCode.NoError, (await resolver.QueryAsync("one.example", DnsRecordType.A)).Status);
+        Assert.Equal(DnsQueryErrorCode.Timeout, (await resolver.QueryAsync("silent.example", DnsRecordType.A)).ErrorCode);
+        Assert.Equal(2, server.Connections);
+
+        Task<DnsResponse> waiting = resolver.QueryAsync("next.example", DnsRecordType.A);
+        answerCopy.TrySetResult(true);
+        await copyAnswered.Task;
+        Task whileOneIsLeft = Task.Delay(500);
+        Assert.Same(whileOneIsLeft, await Task.WhenAny(next.Task, whileOneIsLeft));
+        closeFirst.TrySetResult(true);
+        Assert.Equal(DnsResponseCode.NoError, (await waiting).Status);
+        Assert.True(next.Task.IsCompleted);
+    }
+
+    /// <summary>A slot covers every query its lookup left unanswered, not just the first one that ends.</summary>
+    [Fact]
+    public async Task SlotCoversEveryUnansweredQueryOfALookup() {
+        AbandonedQueryScope scope = AbandonedQueryScope.Begin();
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var keys = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Task.Run(() => Assert.True(AbandonedQueryScope.TryAdd(answer.Task)));
+        await Task.Run(() => Assert.True(AbandonedQueryScope.TryAdd(keys.Task)));
+        Task? slot = scope.Close();
+        Assert.NotNull(slot);
+        Assert.False(AbandonedQueryScope.TryAdd(Task.CompletedTask));
+        answer.SetResult(true);
+        await Task.Yield();
+        Assert.False(slot!.IsCompleted);
+        keys.SetResult(true);
+        await slot;
+        Assert.Null(AbandonedQueryScope.Begin().Close());
+    }
+
+    /// <summary>When the new connection answers first, a write still under way on the old one is not broken off.</summary>
+    [Fact]
+    public async Task WinningCopyLeavesOtherQueriesOnTheFirstConnectionAlone() {
+        const byte warmUp = 1, waiting = 2, wake = 3, repeated = 4;
+        var received = new ConcurrentQueue<byte>();
+        var bothSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answerWake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answerCopy = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answerWaiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var copySent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new TcpServer(async (connection, _, stream, token) => {
+            byte[] first = await TcpServer.ReadAsync(stream, token);
+            received.Enqueue(first[1]);
+            if (connection > 1) {
+                copySent.TrySetResult(true);
+                await answerCopy.Task;
+                await TcpServer.AnswerAsync(stream, first, token);
+                while (true) {
+                    received.Enqueue((await TcpServer.ReadAsync(stream, token))[1]);
+                }
+            }
+            await TcpServer.AnswerAsync(stream, first, token);
+            byte[] waitingQuery = await TcpServer.ReadAsync(stream, token);
+            received.Enqueue(waitingQuery[1]);
+            byte[] wakeQuery = await TcpServer.ReadAsync(stream, token);
+            received.Enqueue(wakeQuery[1]);
+            bothSent.TrySetResult(true);
+            await answerWake.Task;
+            await TcpServer.AnswerAsync(stream, wakeQuery, token);
+            await answerWaiting.Task;
+            await TcpServer.AnswerAsync(stream, waitingQuery, token);
+            await TcpServer.ReadAsync(stream, token);
+        });
+        int repeatedWrites = 0;
+        using var pool = new DnsStreamConnectionPool(writeOverride: async (stream, frame, token) => {
+            if (frame[3] == repeated && Interlocked.Increment(ref repeatedWrites) == 1) {
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            await stream.WriteAsync(frame, 0, frame.Length, token);
+        });
+        Task<byte[]> Query(byte id, int timeout) => pool.QueryTcpAsync(IPAddress.Loopback, server.Port, null,
+            new byte[] { 0, id, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, (byte)'a', 0, 0, 1, 0, 1 }, timeout, 100, CancellationToken.None);
+
+        await Query(warmUp, 20000);
+        Task<byte[]> waitingReply = Query(waiting, 20000);
+        Task<byte[]> wakeReply = Query(wake, 20000);
+        await bothSent.Task;
+        Task<byte[]> repeatedReply = Query(repeated, 4000);
+        await copySent.Task;
+        answerWake.TrySetResult(true);
+        await wakeReply;
+        answerCopy.TrySetResult(true);
+        await repeatedReply;
+        await Task.Delay(300);
+        answerWaiting.TrySetResult(true);
+        await waitingReply;
+        Assert.Equal(1, received.Count(id => id == waiting));
+        Assert.Equal(2, server.Connections);
+    }
+
     /// <summary>A server that answers one query per connection loses none of a parallel burst.</summary>
     [Theory]
     [InlineData(false)]
@@ -205,9 +326,11 @@ public sealed class ConnectionRecoveryTests {
 
         internal int Connections => Volatile.Read(ref _connections);
 
+        internal int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
         internal ClientX CreateClient(int timeout) {
             var client = new ClientX("127.0.0.1", DnsRequestFormat.DnsOverTCP, timeOutMilliseconds: timeout);
-            client.EndpointConfiguration.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            client.EndpointConfiguration.Port = Port;
             client.EndpointConfiguration.EnableTcpConnectionReuse = true;
             return client;
         }
