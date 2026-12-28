@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <PackageVersion>2.4.0</PackageVersion>
     <Title>DnsClientX DNSCrypt</Title>
     <Description>Optional authenticated DNSCrypt v2 and Anonymized DNSCrypt transport for DnsClientX, using libsodium.</Description>
     <AssemblyName>DnsClientX.DnsCrypt</AssemblyName>

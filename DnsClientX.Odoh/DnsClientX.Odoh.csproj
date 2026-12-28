@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <PackageVersion>2.4.0</PackageVersion>
     <Title>DnsClientX Oblivious DNS over HTTPS</Title>
     <Description>Optional portable RFC 9230 Oblivious DNS over HTTPS with RFC 9180 HPKE for DnsClientX.</Description>
     <AssemblyName>DnsClientX.Odoh</AssemblyName>

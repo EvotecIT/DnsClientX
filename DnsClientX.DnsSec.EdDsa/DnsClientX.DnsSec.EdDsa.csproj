@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <PackageVersion>2.4.0</PackageVersion>
     <Title>DnsClientX DNSSEC ECDSA and EdDSA</Title>
     <Description>Optional portable RFC 6605 ECDSA and RFC 8080 Ed25519/Ed448 DNSSEC signature verification for DnsClientX.</Description>
     <AssemblyName>DnsClientX.DnsSec.EdDsa</AssemblyName>
