@@ -78,7 +78,12 @@ namespace DnsClientX {
                     return await first.ConfigureAwait(false);
                 }
                 // An extra connection that did not open or answer may be one the server does not serve. The first one does.
-                PoolKey secondKey = silent!.WasConnectedBefore(route.Started) ? silent.Key : silent.Key.WithSlot(0);
+                PoolKey secondKey = silent!.Key.WithSlot(0);
+                if (_connections.TryGetValue(secondKey, out DnsStreamConnection? shared)
+                    && shared.WasConnectedBefore(route.Started) && !shared.HasReceivedSince(route.Started)) {
+                    // All connections may have died together, for example after sleep, so the copy gets a new one.
+                    Replace(shared);
+                }
                 second = SendAsync(secondKey, query, timeoutMilliseconds, cancellationToken, deadline.Token,
                     waitForCanceledQueryDrain, secondRoute);
                 ObserveFault(first);
@@ -226,12 +231,17 @@ namespace DnsClientX {
                 || connection.HasReceivedSince(route.Started)) {
                 return false;
             }
-            // Queries already sent on it can still be answered. Another query may have detached it first.
+            Replace(connection);
+            return true;
+        }
+
+        /// <summary>Makes later queries open a new connection. Queries already sent on this one can still be answered.</summary>
+        private void Replace(DnsStreamConnection connection) {
+            // Another query may have replaced it first.
             if (TryRemoveConnection(connection.Key, connection)) {
                 Detach(connection);
                 connection.CloseWhenIdle();
             }
-            return true;
         }
 
         private void Detach(DnsStreamConnection connection) {

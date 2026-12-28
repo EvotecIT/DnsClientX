@@ -186,7 +186,34 @@ public class ParallelStreamQueryTests {
         byte[][] replies = await Task.WhenAll(Enumerable.Range(101, 32).Select(id => Query(pool, server.Port, id)));
 
         Assert.Equal(32, replies.Length);
-        Assert.Equal(8, server.Accepted);
+        Assert.Equal(5, server.Accepted);
+    }
+
+    /// <summary>An extra connection that worked before and goes silent also falls back to the first one.</summary>
+    [Fact]
+    public async Task ExtraConnectionThatGoesSilentFallsBackToTheFirst() {
+        var warm = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int received = 0;
+        using var server = new StreamServer(async (stream, number) => {
+            while (true) {
+                byte[] query = await StreamServer.ReadAsync(stream);
+                int count = Interlocked.Increment(ref received);
+                if (count == 16) warm.TrySetResult(true);
+                if (count == 32) sent.TrySetResult(true);
+                // Only the first connection keeps answering, and new ones never do.
+                if (count > 16 && number > 1) continue;
+                _ = AnswerAfterAsync(count > 16 ? sent.Task : warm.Task, stream, query);
+            }
+        });
+        using var pool = new DnsStreamConnectionPool();
+        await Task.WhenAll(Enumerable.Range(1, 16).Select(id => Query(pool, server.Port, id)));
+        Assert.Equal(2, server.Accepted);
+
+        byte[][] replies = await Task.WhenAll(Enumerable.Range(101, 16).Select(id => Query(pool, server.Port, id)));
+
+        Assert.Equal(16, replies.Length);
+        Assert.Equal(2, server.Accepted);
     }
 
     private static Task<byte[]> Query(DnsStreamConnectionPool pool, int port, int id, int maxInFlight = 128) =>
