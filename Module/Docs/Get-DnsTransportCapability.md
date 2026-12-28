@@ -24,7 +24,7 @@ Get-DnsTransportCapability -Configuration <Configuration> [<CommonParameters>]
 ## DESCRIPTION
 Returns runtime transport support information for the DnsClientX core transport surface.
 
-Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 8+.
+Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 10+.
 
 ## EXAMPLES
 

@@ -47,7 +47,7 @@ Local source, compiled assemblies, isolated packed candidates, hosted CI, merged
 
 - QUIC execution requires runtime APIs and native host support; unsupported paths report that state explicitly. Local legacy compilation does not establish Windows runtime behavior.
 - Modern pooled DoT offers `dot` ALPN. Legacy targets retain the previous TLS overload and are not qualified against servers that require ALPN.
-- Isolated custom TLS roots and HTTP/2 ALPN verification require modern .NET. HTTP/1.1 or HTTP/2 with a different connection address and the original authority requires .NET 8 or later. Alternate-address HTTP/3 DDR reports `Unsupported` for GET and POST; same-address HTTP/3 and alternate-address DoQ retain QUIC capability checks.
+- Isolated custom TLS roots and HTTP/2 ALPN verification require modern .NET. HTTP/1.1 or HTTP/2 with a different connection address and the original authority requires .NET 10 or later. Alternate-address HTTP/3 DDR reports `Unsupported` for GET and POST; same-address HTTP/3 and alternate-address DoQ retain QUIC capability checks.
 - DDR is per resolver/network. Unverified or expired designations cannot create encrypted configurations, and discovery does not replace global DNS settings.
 - Slow browse consumers apply bounded backpressure; UDP announcements may be lost. Applications should rediscover after network/interface changes.
 - ODoH does not prevent relay/target collusion or traffic analysis. Supplied HTTP handlers must preserve documented privacy settings.

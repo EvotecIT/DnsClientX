@@ -26,7 +26,7 @@ The 2.2.0 release includes the core NuGet package, PowerShell module and CLI arc
 
 ## Native AOT
 
-The .NET 10 library is trim and Native AOT compatible. Its build enables the trim, single-file and AOT analyzers and treats warnings as errors. CI publishes and runs a native consumer on Windows, Linux and macOS for both frameworks. It checks loopback DNS queries, typed answers, caching, JSON output, resolver profile and score persistence, and the source-only providers' static entry points.
+The .NET 10 library is trim and Native AOT compatible. Its build enables the trim, single-file and AOT analyzers and treats warnings as errors. CI publishes and runs a native consumer on Windows, Linux and macOS. It checks loopback DNS queries, typed answers, caching, JSON output, resolver profile and score persistence, and the source-only providers' static entry points.
 
 Library-owned JSON documents use source-generated contracts. For caller-owned payloads, pass a generated `JsonTypeInfo<T>` to `DnsClientXJsonSerializer.Serialize` or `Deserialize`. The original generic helpers retain reflection-based serialization and carry trim/AOT annotations. `CreateSerializerOptions` retains its general enum converter and carries an AOT annotation.
 
@@ -269,7 +269,7 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
   - No external dependencies
   - DoH3 and DoQ stay in the core package with no added NuGet transport dependencies
 - **.NET Standard 2.0** (Cross-platform compatibility)
-  - .NET 8 and .NET 9 applications get this build, without DoH3 and DoQ; move them to .NET 10 to keep both
+  - .NET 8 and .NET 9 applications get this build. It has no DoH3, DoQ or gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, zone transfers over TLS or built-in ECDSA DNSSEC validation, and it sends DoH as HTTP/1.1. Move them to .NET 10, or stay on 2.3.4
   - System.Text.Json (10.0.12)
   - Microsoft.Bcl.AsyncInterfaces (10.0.12)
 - **.NET Framework 4.7.2** (Windows only)

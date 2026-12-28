@@ -2713,7 +2713,7 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
     </command:details>
     <maml:description>
       <maml:para>Returns runtime transport support information for the DnsClientX core transport surface.</maml:para>
-      <maml:para>Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 8+.</maml:para>
+      <maml:para>Reports which core transports are available on the current runtime, including modern DoH3 and DoQ support on .NET 10+.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem parameterSetName="Core">
