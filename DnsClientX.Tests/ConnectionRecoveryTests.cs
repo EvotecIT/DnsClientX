@@ -59,6 +59,35 @@ public sealed class ConnectionRecoveryTests {
         Assert.Equal(2, server.Connections);
     }
 
+    /// <summary>A repeated query that is never answered holds its endpoint slot past its deadline, until its ID is free.</summary>
+    [Fact]
+    public async Task UnansweredCopyHoldsItsSlotWhileItDrains() {
+        const int timeout = 2000;
+        var repeated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new TcpServer(async (connection, _, stream, token) => {
+            if (connection > 1) {
+                await TcpServer.ReadAsync(stream, token);
+                repeated.TrySetResult(true);
+                await TcpServer.ReadAsync(stream, token);
+                return;
+            }
+            await TcpServer.AnswerAsync(stream, await TcpServer.ReadAsync(stream, token), token);
+            byte[] slow = await TcpServer.ReadAsync(stream, token);
+            await repeated.Task;
+            await TcpServer.AnswerAsync(stream, slow, token);
+        });
+        using ClientX client = server.CreateClient(timeout);
+        Assert.Equal(DnsResponseCode.NoError, (await Lookup(client, "one.example")).Status);
+        Task pastDeadline = Task.Delay(timeout * 14 / 10);
+        Assert.Equal(DnsResponseCode.NoError, (await Lookup(client, "slow.example")).Status);
+
+        Task? slot = client.TakeAbandonedQuery();
+        Assert.NotNull(slot);
+        Assert.Same(pastDeadline, await Task.WhenAny(slot!, pastDeadline));
+        Assert.Null(client.TakeAbandonedQuery());
+        Assert.Same(slot, await Task.WhenAny(slot!, Task.Delay(timeout * 4)));
+    }
+
     /// <summary>A server that answers one query per connection loses none of a parallel burst.</summary>
     [Theory]
     [InlineData(false)]
