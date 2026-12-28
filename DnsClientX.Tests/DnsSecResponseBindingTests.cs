@@ -35,16 +35,21 @@ namespace DnsClientX.Tests {
             DnsSecSignedFixture.WithProofs(alias, proof);
             alias.Status = DnsResponseCode.NXDomain;
 
-            DnsSecValidationResult ordinary = await fixture.Engine()
+            // Only example.com is a delegation, and it is signed. The target cannot pass as unsigned when the proof is wrong.
+            DnsSecValidationEngine Engine() => new((name, type, token) =>
+                type == DnsRecordType.DS && DnsWireNameCodec.Canonical(name) != "example.com."
+                    ? Task.FromResult(new DnsResponse { Status = DnsResponseCode.NoError, WireMessage = new byte[12] })
+                    : fixture.LookupAsync(name, type, token), fixture.Now, fixture.AnchorPath);
+            DnsSecValidationResult ordinary = await Engine()
                 .ValidateAsync(alias, "alias.example.com", DnsRecordType.A, default);
-            DnsSecValidationResult segment = await fixture.Engine()
+            DnsSecValidationResult segment = await Engine()
                 .ValidateAliasAsync(alias, "alias.example.com", DnsRecordType.A, default);
             if (validProof) {
                 Assert.Equal(DnsSecValidationStatus.Secure, ordinary.Status);
                 Assert.Equal(DnsSecValidationStatus.Secure, segment.Status);
             } else {
-                Assert.NotEqual(DnsSecValidationStatus.Secure, ordinary.Status);
-                Assert.NotEqual(DnsSecValidationStatus.Secure, segment.Status);
+                Assert.True(ordinary.Status is DnsSecValidationStatus.Bogus or DnsSecValidationStatus.Indeterminate, ordinary.Message);
+                Assert.True(segment.Status is DnsSecValidationStatus.Bogus or DnsSecValidationStatus.Indeterminate, segment.Message);
             }
         }
 

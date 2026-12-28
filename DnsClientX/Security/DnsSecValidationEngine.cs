@@ -142,7 +142,19 @@ namespace DnsClientX {
             }
             if (!terminal) {
                 DnsSecValidationResult denial = await ValidateNegativeAsync(response, finalName, type, cancellationToken).ConfigureAwait(false);
-                if (denial.Status == DnsSecValidationStatus.Bogus || denial.Status == DnsSecValidationStatus.Indeterminate) return denial;
+                if (denial.Status == DnsSecValidationStatus.Bogus || denial.Status == DnsSecValidationStatus.Indeterminate) {
+                    if (type == DnsRecordType.DS
+                        || string.Equals(DnsWireNameCodec.Canonical(name), finalName, StringComparison.Ordinal)) {
+                        return denial;
+                    }
+                    // The denial records can belong to an earlier zone in the chain, such as the proof for a wildcard
+                    // alias. They do not matter when the target is in a zone that is proven to be unsigned.
+                    DnsSecValidationResult unsigned = await FindUnsignedDelegationAsync(finalName, type, cancellationToken).ConfigureAwait(false);
+                    if (unsigned.Status != DnsSecValidationStatus.Insecure) {
+                        return denial;
+                    }
+                    denial = unsigned;
+                }
                 if (denial.Status == DnsSecValidationStatus.Insecure) insecure ??= denial;
             }
 

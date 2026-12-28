@@ -8,6 +8,9 @@
 - A server that times out or cannot be reached is skipped for `UnavailableCooldown` (one minute by default) with every selection strategy, so the second system DNS server is used. Parallel failures no longer step over a healthy server.
 - With the response cache on, TCP and TLS timeouts no longer take twice as long, and a canceled query returns within about a quarter of a second.
 - Names such as `-a.example` and `xn--a.example` can be queried.
+- A server that answers with only a header and an error, such as `Refused` or `FormatError`, is reported with that code. Before, it was reported as `ServerFailure`.
+- A LOC record with an unknown version or invalid precision no longer discards the whole reply. Its data is returned in the generic `\#` form.
+- An alias from a signed wildcard to a missing record in an unsigned zone is `Insecure` instead of `Bogus`.
 - JSON queries send the checking-disabled flag and the client subnet.
 
 ### Requests with several names

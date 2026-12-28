@@ -114,7 +114,15 @@ namespace DnsClientX {
                 questionClasses[i] = queryClass;
             }
 
-            if (query != null) {
+            // Some servers send only a header with an error code, such as FORMERR or REFUSED.
+            int headerCode = flags & 0x000F;
+            bool errorWithoutQuestion = query != null && questionCount == 0 && answerCount == 0 && authorityCount == 0
+                && headerCode != (int)DnsResponseCode.NoError && headerCode != (int)DnsResponseCode.NXDomain;
+            if (errorWithoutQuestion) {
+                questions = new[] {
+                    new DnsQuestion { Name = query!.Name, OriginalName = query.Name, Type = query.Type, Class = query.QueryClass }
+                };
+            } else if (query != null) {
                 if (questionCount != 1) throw new DnsClientException($"DNS response contains {questionCount} questions; exactly one was expected.");
                 if (!string.Equals(DnsWireNameCodec.Canonical(questions[0].Name), DnsWireNameCodec.Canonical(query.Name), StringComparison.Ordinal) ||
                     questions[0].Type != query.Type || questionClasses[0] != query.QueryClass) {
