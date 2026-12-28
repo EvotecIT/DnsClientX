@@ -395,10 +395,12 @@ namespace DnsClientX.Tests {
             }
             using var client = new ClientX();
             client.EndpointConfiguration.TimeOut = 100;
-            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+            DnsRootTrace trace = await client.TraceFromRootAsync("www.example.com", DnsRecordType.A,
                 servers, maxHops: 10, port: port, cancellationToken: guard.Token);
-            Assert.Equal(DnsResponseCode.ServerFailure, response.Status);
-            Assert.Contains("stopped after 1.5 seconds", response.Error, StringComparison.Ordinal);
+            Assert.Equal(DnsResponseCode.ServerFailure, trace.Response.Status);
+            Assert.Contains("stopped after 1.5 seconds", trace.Response.Error, StringComparison.Ordinal);
+            // The query that the time limit ended has its time and reason as well.
+            Assert.All(trace.Steps, step => Assert.True(step.Duration > TimeSpan.Zero && step.Error != null));
         }
 
         /// <summary>Additional addresses outside a non-root parent's zone are ignored and resolved independently.</summary>

@@ -632,21 +632,31 @@ namespace DnsClientX {
             };
             configuration.SelectHostNameStrategy();
             long started = step == null ? 0 : Stopwatch.GetTimestamp();
-            DnsResponse response = await DnsWireResolveUdp.ResolveWireFormatUdp(
-                server,
-                state.Port,
-                name,
-                type,
-                state.RequestDnsSec,
-                validateDnsSec: false,
-                Debug,
-                configuration,
-                maxRetries: 1,
-                cancellationToken,
-                configuration.EnableTcpConnectionReuse ? _streamConnectionPool : null).ConfigureAwait(false);
+            DnsResponse response;
+            try {
+                response = await DnsWireResolveUdp.ResolveWireFormatUdp(
+                    server,
+                    state.Port,
+                    name,
+                    type,
+                    state.RequestDnsSec,
+                    validateDnsSec: false,
+                    Debug,
+                    configuration,
+                    maxRetries: 1,
+                    cancellationToken,
+                    configuration.EnableTcpConnectionReuse ? _streamConnectionPool : null).ConfigureAwait(false);
+            } catch (OperationCanceledException) when (step != null) {
+                // The caller gets the trace only when the time limit of the whole lookup ended this query.
+                step.Error = "The time limit of the lookup was reached.";
+                throw;
+            } finally {
+                if (step != null) {
+                    // TimeSpan.FromSeconds rounds to whole milliseconds on .NET Framework.
+                    step.Duration = TimeSpan.FromTicks((long)((Stopwatch.GetTimestamp() - started) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
+                }
+            }
             if (step != null) {
-                // TimeSpan.FromSeconds rounds to whole milliseconds on .NET Framework.
-                step.Duration = TimeSpan.FromTicks((long)((Stopwatch.GetTimestamp() - started) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
                 step.Error = string.IsNullOrEmpty(response.Error) ? null : response.Error;
                 if (response.Exception == null) {
                     // Copied, because the final response later gets the records of its aliases and authenticated lifetimes.
