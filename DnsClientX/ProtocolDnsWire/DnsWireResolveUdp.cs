@@ -40,7 +40,9 @@ namespace DnsClientX {
             // Reject invalid names and options before any network access.
             Build(null, null).SerializeDnsWireFormat();
 
-            if (debug) Settings.Logger.WriteDebug($"Query Name: {name} type: {type}");
+            if (debug) {
+                Settings.Logger.WriteDebug($"Query Name: {name} type: {type}");
+            }
 
             var resolution = await DnsServerResolver.ResolveAsync(dnsServer, endpointConfiguration, cancellationToken)
                 .ConfigureAwait(false);
@@ -78,7 +80,9 @@ namespace DnsClientX {
                     } else {
                         response = await DnsWireResolveTcp.ResolveWireFormatTcp(address.ToString(), port, name, type, requestDnsSec,
                             validateDnsSec, debug, endpointConfiguration, cancellationToken, streamConnectionPool).ConfigureAwait(false);
-                        if (truncated) response.TruncatedUdpResponseBytes = reply.Message.Length;
+                        if (truncated) {
+                            response.TruncatedUdpResponseBytes = reply.Message.Length;
+                        }
                     }
                     response.AddServerDetails(endpointConfiguration, usedTcpFallback ? Transport.Tcp : Transport.Udp);
                     return response;
@@ -164,7 +168,9 @@ namespace DnsClientX {
                         byte[] datagram = (await receive.ConfigureAwait(false)).Buffer;
                         // A duplicate, late or forged datagram must not replace the reply that is still on its way.
                         DnsUdpReplyVerdict verdict = judge(datagram);
-                        if (verdict == DnsUdpReplyVerdict.Accept) return new DnsUdpExchangeResult(datagram, verdict, repeated);
+                        if (verdict == DnsUdpReplyVerdict.Accept) {
+                            return new DnsUdpExchangeResult(datagram, verdict, repeated);
+                        }
                         if (verdict == DnsUdpReplyVerdict.Doubtful && doubtful == null) {
                             doubtful = datagram;
                             settled = Task.Delay(Math.Min(MaximumDoubtfulReplyDelay, timeoutMilliseconds / 8), cts.Token);
@@ -185,7 +191,9 @@ namespace DnsClientX {
                 if (receive != null) ObserveFault(receive);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (doubtful != null) return new DnsUdpExchangeResult(doubtful, DnsUdpReplyVerdict.Doubtful, repeated);
+            if (doubtful != null) {
+                return new DnsUdpExchangeResult(doubtful, DnsUdpReplyVerdict.Doubtful, repeated);
+            }
             throw new TimeoutException("The UDP query timed out.");
 
 #if NET5_0_OR_GREATER

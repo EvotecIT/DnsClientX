@@ -54,7 +54,9 @@ internal sealed class DnsUdpServerState {
     internal DnsUdpCookie? GetCookie() {
         lock (_gate) {
             double now = Now;
-            if (now < _cookiesOffUntil) return null;
+            if (now < _cookiesOffUntil) {
+                return null;
+            }
             if (now >= _cookieExpires) {
                 _clientCookie = DnsRandomBytes.Create(CookieOption.MinCookieLength);
                 _serverCookie = null;
@@ -77,7 +79,9 @@ internal sealed class DnsUdpServerState {
     /// <summary>Drops a server cookie that got no reply, unless a newer one has arrived since.</summary>
     internal void ForgetServerCookie(DnsUdpCookie sent) {
         lock (_gate) {
-            if (ReferenceEquals(sent.Server, _serverCookie)) _serverCookie = null;
+            if (ReferenceEquals(sent.Server, _serverCookie)) {
+                _serverCookie = null;
+            }
         }
     }
 
@@ -85,22 +89,37 @@ internal sealed class DnsUdpServerState {
     internal void CookieGotNoReply(DnsUdpCookie sent) {
         lock (_gate) {
             // A cookie that arrived after this query was sent shows that the server does answer them.
-            if (_serverCookie != null || !ReferenceEquals(sent.Client, _clientCookie)) return;
-            if (++_silentQueries >= SilentQueriesBeforeAdapting) StopCookiesCore();
+            if (_serverCookie != null || !ReferenceEquals(sent.Client, _clientCookie)) {
+                return;
+            }
+            if (++_silentQueries >= SilentQueriesBeforeAdapting) {
+                StopCookiesCore();
+            }
         }
     }
 
-    internal void StopCookies() {
-        lock (_gate) StopCookiesCore();
+    /// <summary>Leaves cookies out for a while, unless a newer server cookie has arrived since this one was sent.</summary>
+    internal void StopCookies(DnsUdpCookie sent) {
+        lock (_gate) {
+            if (ReferenceEquals(sent.Server, _serverCookie)) {
+                StopCookiesCore();
+            }
+        }
     }
 
-    /// <summary>Accepts replies without a cookie from a server that used to send one.</summary>
-    internal void MakeCookieOptional() {
-        lock (_gate) _cookieOptionalUntil = Now + AdaptationLifetime.TotalSeconds;
+    /// <summary>Accepts replies without a cookie from a server that used to send one, unless a newer one has arrived.</summary>
+    internal void MakeCookieOptional(DnsUdpCookie sent) {
+        lock (_gate) {
+            if (ReferenceEquals(sent.Server, _serverCookie)) {
+                _cookieOptionalUntil = Now + AdaptationLifetime.TotalSeconds;
+            }
+        }
     }
 
     internal void StopRandomizingCase() {
-        lock (_gate) _caseOffUntil = Now + AdaptationLifetime.TotalSeconds;
+        lock (_gate) {
+            _caseOffUntil = Now + AdaptationLifetime.TotalSeconds;
+        }
     }
 
     private void StopCookiesCore() {

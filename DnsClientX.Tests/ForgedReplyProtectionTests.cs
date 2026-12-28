@@ -39,7 +39,9 @@ public class ForgedReplyProtectionTests {
     public async Task ReplyWithAnotherClientCookieIsRejected(int length) {
         using var server = new Server((query, send) => {
             byte[] wrong = ClientPart(query).Concat(ServerCookie).Take(length).ToArray();
-            if (length != 9) wrong[7] ^= 1; // Nine bytes are not a valid cookie at all.
+            if (length != 9) {
+                wrong[7] ^= 1; // Nine bytes are not a valid cookie at all.
+            }
             send(Reply(query, Forged, wrong));
             send(Reply(query, cookie: ClientPart(query)));
         });
@@ -52,7 +54,9 @@ public class ForgedReplyProtectionTests {
     public async Task MissingCookieIsNotTrustedFromAServerThatUsesThem() {
         int lookups = 0;
         using var server = new Server((query, send) => {
-            if (Interlocked.Increment(ref lookups) > 1) send(Reply(query, Forged));
+            if (Interlocked.Increment(ref lookups) > 1) {
+                send(Reply(query, Forged));
+            }
             send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
         });
         await AssertGenuine(server);
@@ -78,8 +82,11 @@ public class ForgedReplyProtectionTests {
     public async Task ServerThatStartsDroppingCookiesStillAnswers() {
         int lookups = 0;
         using var server = new Server((query, send) => {
-            if (Interlocked.Increment(ref lookups) == 1) send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
-            else if (!HasOpt(query)) send(Reply(query));
+            if (Interlocked.Increment(ref lookups) == 1) {
+                send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
+            } else if (!HasOpt(query)) {
+                send(Reply(query));
+            }
         });
         await AssertGenuine(server);
         using ClientX client = server.CreateClient(600);
@@ -143,9 +150,13 @@ public class ForgedReplyProtectionTests {
     [InlineData(600)]
     public async Task ServerThatDropsEdnsStillAnswers(int timeout) {
         using var server = new Server((query, send) => {
-            if (!HasOpt(query)) send(Reply(query));
+            if (!HasOpt(query)) {
+                send(Reply(query));
+            }
         });
-        for (int lookup = 0; lookup < 3; lookup++) await AssertGenuine(server, timeout);
+        for (int lookup = 0; lookup < 3; lookup++) {
+            await AssertGenuine(server, timeout);
+        }
         Assert.Equal(new[] { true, false, true, false, false }, server.Received.Select(HasOpt));
     }
 
@@ -179,12 +190,42 @@ public class ForgedReplyProtectionTests {
         int queries = 0;
         using var server = new Server((query, send) => {
             int number = Interlocked.Increment(ref queries);
-            if (number is 2 or 4) send(Reply(WithRequestedCase(query), Forged));
-            if (number != 2) send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
+            if (number is 2 or 4) {
+                send(Reply(WithRequestedCase(query), Forged));
+            }
+            if (number != 2) {
+                send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
+            }
         });
-        for (int lookup = 0; lookup < 3; lookup++) await AssertGenuine(server);
+        for (int lookup = 0; lookup < 3; lookup++) {
+            await AssertGenuine(server);
+        }
         Assert.Equal(4, server.Received.Count);
         Assert.All(server.Received, query => Assert.NotEqual(Name, QueryName(query)));
+    }
+
+    /// <summary>An error without a question is reported, but it does not show that the server stopped using cookies.</summary>
+    [Fact]
+    public async Task ErrorWithoutQuestionDoesNotMakeCookiesOptional() {
+        int queries = 0;
+        using var server = new Server((query, send) => {
+            int number = Interlocked.Increment(ref queries);
+            if (number is 2 or 3) {
+                send(new byte[] { query[0], query[1], 0x81, 0x82, 0, 0, 0, 0, 0, 0, 0, 0 });
+                return;
+            }
+            if (number == 4) {
+                send(Reply(query, Forged));
+            }
+            send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
+        });
+        await AssertGenuine(server);
+        using (ClientX client = server.CreateClient()) {
+            Assert.Equal(DnsResponseCode.ServerFailure, (await client.Resolve(Name, DnsRecordType.A, retryOnTransient: false)).Status);
+        }
+        Assert.Equal(3, server.Received.Count);
+        await AssertGenuine(server);
+        Assert.Equal(4, server.Received.Count);
     }
 
     /// <summary>An error reply turns cookies off only when the query without one gets an answer.</summary>
@@ -193,8 +234,12 @@ public class ForgedReplyProtectionTests {
         int queries = 0;
         using var server = new Server((query, send) => {
             int number = Interlocked.Increment(ref queries);
-            if (number == 1) send(Reply(query, Forged, responseCode: 1));
-            if (number == 3) send(Reply(query));
+            if (number == 1) {
+                send(Reply(query, Forged, responseCode: 1));
+            }
+            if (number == 3) {
+                send(Reply(query));
+            }
         });
         using (ClientX client = server.CreateClient(600)) {
             Assert.Equal(DnsQueryErrorCode.Timeout, (await client.Resolve(Name, DnsRecordType.A, retryOnTransient: false)).ErrorCode);
@@ -203,15 +248,34 @@ public class ForgedReplyProtectionTests {
         Assert.Equal(new[] { true, false, true }, server.Received.Select(HasOpt));
     }
 
-    /// <summary>Queries that were lost before a server cookie arrived say nothing about a server that sends them.</summary>
+    /// <summary>What happened to queries from before a server cookie arrived says nothing about a server that sends them.</summary>
     [Fact]
-    public void LateSilenceKeepsTheServerCookie() {
+    public void OlderEvidenceKeepsTheServerCookie() {
         var state = new DnsUdpServerState();
         DnsUdpCookie sent = state.GetCookie()!;
         state.LearnCookie(sent, sent.Client.Concat(ServerCookie).ToArray());
         state.CookieGotNoReply(sent);
         state.CookieGotNoReply(sent);
+        state.StopCookies(sent);
+        state.MakeCookieOptional(sent);
         Assert.Equal(ServerCookie, state.GetCookie()?.Server);
+        Assert.True(state.GetCookie()?.Expected);
+    }
+
+    /// <summary>A query that has no room for a cookie is sent without one.</summary>
+    [Fact]
+    public async Task CookieIsLeftOutWhenItDoesNotFit() {
+        if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)) {
+            return; // Datagrams are limited to 9216 bytes there.
+        }
+        using var server = new Server((query, send) => send(Reply(query)));
+        using ClientX client = server.CreateClient();
+        var filler = new FillerOption();
+        client.EndpointConfiguration.EdnsOptions = new EdnsOptions();
+        client.EndpointConfiguration.EdnsOptions.Options.Add(filler);
+        filler.Length = 65500 - DnsWireQueryBuilder.BuildQuery(Name, DnsRecordType.A, false, client.EndpointConfiguration).SerializeDnsWireFormat().Length;
+        AssertGenuine(await client.Resolve(Name, DnsRecordType.A, retryOnTransient: false));
+        Assert.Equal(65500, Assert.Single(server.Received).Length);
     }
 
     /// <summary>Cookies also work for names with many labels.</summary>
@@ -345,7 +409,9 @@ public class ForgedReplyProtectionTests {
         }
         Assert.Equal(8, handler.Queries.Count);
         Assert.All(handler.Queries, query => Assert.Equal(padded, HasPadding(query)));
-        if (padded) Assert.All(handler.Queries, query => Assert.Equal(0, query.Length % 128));
+        if (padded) {
+            Assert.All(handler.Queries, query => Assert.Equal(0, query.Length % 128));
+        }
     }
 
     /// <summary>Padding can be turned off, and padding from the caller is kept.</summary>
@@ -414,7 +480,9 @@ public class ForgedReplyProtectionTests {
 
     private static int QuestionEnd(byte[] query) {
         int end = 12;
-        while (query[end] != 0) end += query[end] + 1;
+        while (query[end] != 0) {
+            end += query[end] + 1;
+        }
         return end + 5;
     }
 
@@ -450,7 +518,9 @@ public class ForgedReplyProtectionTests {
         reply[11] = (byte)(cookie == null ? 0 : 1);
         if (responseCode == 0) {
             int rest = 12;
-            for (int label = 0; label < writtenLabels; label++) rest += query[rest] + 1;
+            for (int label = 0; label < writtenLabels; label++) {
+                rest += query[rest] + 1;
+            }
             reply.AddRange(query.Skip(12).Take(rest - 12));
             reply.AddRange(query[rest] == 0 ? new byte[] { 0 } : new byte[] { 0xc0, (byte)rest });
             reply.AddRange(new byte[] { 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, address });
@@ -510,7 +580,9 @@ public class ForgedReplyProtectionTests {
                 try {
                     while (true) {
                         UdpReceiveResult packet = await _socket.ReceiveAsync();
-                        lock (_received) _received.Add(packet.Buffer);
+                        lock (_received) {
+                            _received.Add(packet.Buffer);
+                        }
                         reply(packet.Buffer, bytes => _socket.Send(bytes, bytes.Length, packet.RemoteEndPoint));
                     }
                 } catch (Exception ex) when (ex is ObjectDisposedException or SocketException) {

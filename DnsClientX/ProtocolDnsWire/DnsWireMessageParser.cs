@@ -197,7 +197,9 @@ namespace DnsClientX {
         /// <summary>Reads the response code including the upper bits from the OPT record. False without an OPT record.</summary>
         internal static bool TryReadExtendedResponseCode(byte[]? data, out int responseCode) {
             responseCode = 0;
-            if (!TryReadEdns(data, 0, out _, out uint? optTtl) || optTtl == null) return false;
+            if (!TryReadEdns(data, 0, out _, out uint? optTtl) || optTtl == null) {
+                return false;
+            }
             responseCode = (int)(optTtl.Value >> 24) << 4 | (data![FlagsOffset + 1] & RcodeMask);
             return true;
         }
@@ -233,7 +235,9 @@ namespace DnsClientX {
                 int end = offset + length;
                 if (type == (ushort)DnsRecordType.OPT) {
                     // The owner has to be the root name (RFC 6891 section 6.1.2).
-                    if (index < an + ns || sawOpt || data[owner] != 0) return false;
+                    if (index < an + ns || sawOpt || data[owner] != 0) {
+                        return false;
+                    }
                     sawOpt = true;
                     optTtl = ttl;
                     while (offset < end) {

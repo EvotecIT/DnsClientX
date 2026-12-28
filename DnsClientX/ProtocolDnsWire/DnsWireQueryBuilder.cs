@@ -7,13 +7,17 @@ namespace DnsClientX {
         internal static DnsMessage BuildEncryptedQuery(string name, DnsRecordType type, bool requestDnsSec, Configuration cfg,
             bool checkingDisabled, ushort? transactionId = null, bool alwaysPad = false) {
             DnsMessage query = BuildQuery(name, type, requestDnsSec, cfg, checkingDisabled, transactionId);
-            if (HasConfiguredPadding(cfg.EdnsOptions) || !(alwaysPad || AllowsAutomaticPadding(cfg))) return query;
+            if (HasConfiguredPadding(cfg.EdnsOptions) || !(alwaysPad || AllowsAutomaticPadding(cfg))) {
+                return query;
+            }
             byte[] bytes = query.SerializeDnsWireFormat();
             bool hasOpt = bytes[10] != 0 || bytes[11] != 0;
             // The option header takes 4 octets, and a new OPT record 11 more.
             int unpaddedLength = bytes.Length + (hasOpt ? 4 : 15);
             int paddingLength = (PaddingBlockLength - unpaddedLength % PaddingBlockLength) % PaddingBlockLength;
-            if (!alwaysPad && unpaddedLength + paddingLength > ushort.MaxValue) return query;
+            if (!alwaysPad && unpaddedLength + paddingLength > ushort.MaxValue) {
+                return query;
+            }
             return BuildQuery(name, type, requestDnsSec, cfg, checkingDisabled, query.TransactionId,
                 new EdnsOption[] { new PaddingOption(paddingLength) });
         }

@@ -17,7 +17,9 @@ internal static class DnsQueryNameCase {
         for (int label = NameOffset; query[label] != 0; label += query[label] + 1) {
             for (int index = label + 1; index <= label + query[label]; index++) {
                 int bit = index - NameOffset;
-                if (IsLetter(query[index]) && (random[bit / 8] >> (bit % 8) & 1) != 0) query[index] ^= 0x20;
+                if (IsLetter(query[index]) && (random[bit / 8] >> (bit % 8) & 1) != 0) {
+                    query[index] ^= 0x20;
+                }
             }
         }
     }
@@ -37,26 +39,36 @@ internal static class DnsQueryNameCase {
     /// question, so they follow it. Labels of record owners that the server wrote out are restored one by one.
     /// </summary>
     internal static void Restore(byte[] sent, byte[] original, byte[] reply) {
-        if (!DnsWireMessageParser.TryParseHeader(reply, out DnsWireHeaderInfo header) || header.QuestionCount != 1) return;
+        if (!DnsWireMessageParser.TryParseHeader(reply, out DnsWireHeaderInfo header) || header.QuestionCount != 1) {
+            return;
+        }
         int length = NameLength(sent);
-        if (reply.Length < NameOffset + length + 4 || !Matches(sent, NameOffset, reply, NameOffset, length, ignoreCase: true)) return;
+        if (reply.Length < NameOffset + length + 4 || !Matches(sent, NameOffset, reply, NameOffset, length, ignoreCase: true)) {
+            return;
+        }
         Buffer.BlockCopy(original, NameOffset, reply, NameOffset, length);
 
         int offset = NameOffset + length + 4;
         int records = header.AnswerCount + header.AuthorityCount + header.AdditionalCount;
         for (int record = 0; record < records; record++) {
             int owner = offset;
-            if (!DnsWireMessageParser.TrySkipName(reply, ref offset)) return;
+            if (!DnsWireMessageParser.TrySkipName(reply, ref offset)) {
+                return;
+            }
             // The written labels end at the root label, or at a pointer to the rest of the name in the question.
             int end = owner;
-            while (reply[end] is > 0 and < 0xC0) end += reply[end] + 1;
+            while (reply[end] is > 0 and < 0xC0) {
+                end += reply[end] + 1;
+            }
             int rest = reply[end] == 0 ? NameOffset + length - 1 : (reply[end] & 0x3F) << 8 | reply[end + 1];
             int written = end - owner;
             if (written > 0 && rest < NameOffset + length && IsLabelStart(sent, rest) && IsLabelStart(sent, rest - written)
                 && Matches(sent, rest - written, reply, owner, written)) {
                 Buffer.BlockCopy(original, rest - written, reply, owner, written);
             }
-            if (offset + 10 > reply.Length) return;
+            if (offset + 10 > reply.Length) {
+                return;
+            }
             offset += 10 + (reply[offset + 8] << 8 | reply[offset + 9]);
         }
     }
@@ -64,20 +76,26 @@ internal static class DnsQueryNameCase {
     // Includes the length octets and the closing root label. Our own queries never compress the name.
     private static int NameLength(byte[] query) {
         int end = NameOffset;
-        while (query[end] != 0) end += query[end] + 1;
+        while (query[end] != 0) {
+            end += query[end] + 1;
+        }
         return end + 1 - NameOffset;
     }
 
     private static bool IsLabelStart(byte[] query, int offset) {
         int label = NameOffset;
-        while (label < offset && query[label] != 0) label += query[label] + 1;
+        while (label < offset && query[label] != 0) {
+            label += query[label] + 1;
+        }
         return label == offset;
     }
 
     private static bool Matches(byte[] left, int leftOffset, byte[] right, int rightOffset, int length, bool ignoreCase = false) {
         for (int index = 0; index < length; index++) {
             byte one = left[leftOffset + index], other = right[rightOffset + index];
-            if (one != other && !(ignoreCase && IsLetter(one) && (one ^ other) == 0x20)) return false;
+            if (one != other && !(ignoreCase && IsLetter(one) && (one ^ other) == 0x20)) {
+                return false;
+            }
         }
         return true;
     }
