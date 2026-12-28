@@ -1293,7 +1293,7 @@ UDP lookups through `ClientX` are protected by default:
 
 Servers that reject or drop EDNS, stop sending cookies or change the case of names still work. The first lookups can take one more query. When that confirms it, the client leaves that protection out for the next 15 minutes.
 
-Queries over TLS, HTTPS (wire format), gRPC and QUIC are padded to a multiple of 128 bytes (RFC 8467), so their length says less about the name. The default EDNS UDP size is 1232 bytes, which avoids IP fragmentation. Larger answers use TCP.
+Queries over TLS, HTTPS (wire format), gRPC and QUIC are padded to a multiple of 128 bytes (RFC 8467), so their length says less about the name. The default EDNS UDP size is 1232 bytes, which avoids IP fragmentation. Larger answers use TCP. Where TCP port 53 is blocked or `UseTcpFallback` is off, set a larger `UdpBufferSize` to receive them over UDP.
 
 ```csharp
 using var client = new ClientX("192.0.2.53", DnsRequestFormat.DnsOverUDP);

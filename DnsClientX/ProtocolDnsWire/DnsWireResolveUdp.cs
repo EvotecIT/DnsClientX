@@ -135,7 +135,7 @@ namespace DnsClientX {
         /// <returns>Raw DNS response bytes.</returns>
         internal static async Task<byte[]> SendQueryOverUdp(UdpClient udpClient, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, Func<byte[], bool>? isReply = null) {
             // The caller owns udpClient disposal; keep lifetime management in one place.
-            udpClient.Connect(new IPEndPoint(ipAddress, port));
+            SocketBinding.ConnectUdp(udpClient, new IPEndPoint(ipAddress, port));
             DnsUdpExchangeResult result = await ExchangeAsync(udpClient, query, query, timeoutMilliseconds,
                 datagram => isReply == null || isReply(datagram) ? DnsUdpReplyVerdict.Accept : DnsUdpReplyVerdict.Ignore,
                 cancellationToken).ConfigureAwait(false);

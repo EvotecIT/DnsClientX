@@ -98,10 +98,10 @@ internal sealed class DnsUdpServerState {
         }
     }
 
-    /// <summary>Leaves cookies out for a while, unless a newer server cookie has arrived since this one was sent.</summary>
+    /// <summary>Leaves cookies out for a while, unless the client or server cookie has changed since this one was sent.</summary>
     internal void StopCookies(DnsUdpCookie sent) {
         lock (_gate) {
-            if (ReferenceEquals(sent.Server, _serverCookie)) {
+            if (ReferenceEquals(sent.Client, _clientCookie) && ReferenceEquals(sent.Server, _serverCookie)) {
                 StopCookiesCore();
             }
         }

@@ -108,19 +108,27 @@ public class ForgedReplyProtectionTests {
 
     /// <summary>A server that keeps answering BADCOOKIE is asked over TCP, or reported when TCP is not allowed.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RepeatedBadCookieMovesToTcp(bool useTcpFallback) {
+    [InlineData(true, false)]
+    [InlineData(true, true)] // Another lookup turns cookies off before the retry.
+    [InlineData(false, false)]
+    public async Task RepeatedBadCookieMovesToTcp(bool useTcpFallback, bool cookiesTurnedOff) {
         var tcp = new TcpListener(IPAddress.Loopback, 0);
         tcp.Start();
         try {
-            using var server = new Server((query, send) => send(Reply(query, Forged, ClientPart(query).Concat(ServerCookie).ToArray(), 23)),
-                ((IPEndPoint)tcp.LocalEndpoint).Port);
+            int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+            using var server = new Server((query, send) => {
+                byte[]? cookie = Cookie(query);
+                if (cookiesTurnedOff && cookie != null) {
+                    DnsUdpServerState state = DnsUdpServerState.Get(IPAddress.Loopback, IPAddress.Loopback, port);
+                    state.StopCookies(state.GetCookie()!);
+                }
+                send(Reply(query, Forged, (cookie ?? new byte[8]).Take(8).Concat(ServerCookie).ToArray(), 23));
+            }, port);
             Task serving = useTcpFallback ? ServeOneTcpQuery(tcp) : Task.CompletedTask;
             using ClientX client = server.CreateClient();
             client.EndpointConfiguration.UseTcpFallback = useTcpFallback;
             DnsResponse response = await client.Resolve(Name, DnsRecordType.A, retryOnTransient: false);
-            Assert.Equal(2, server.Received.Count);
+            Assert.Equal(new[] { true, !cookiesTurnedOff }, server.Received.Select(query => Cookie(query) != null));
             if (useTcpFallback) {
                 AssertGenuine(response);
                 Assert.Equal(Transport.Tcp, response.UsedTransport);
@@ -285,6 +293,17 @@ public class ForgedReplyProtectionTests {
         state.MakeCookieOptional(sent);
         Assert.Equal(ServerCookie, state.GetCookie()?.Server);
         Assert.True(state.GetCookie()?.Expected);
+    }
+
+    /// <summary>A rejected cookie says nothing about the client cookie that has replaced it since.</summary>
+    [Fact]
+    public void RejectionOfAnOldClientCookieKeepsTheNewOne() {
+        var state = new DnsUdpServerState();
+        DnsUdpCookie current = state.GetCookie()!;
+        state.StopCookies(new DnsUdpCookie(new byte[8], null, false));
+        Assert.Same(current.Client, state.GetCookie()?.Client);
+        state.StopCookies(current);
+        Assert.Null(state.GetCookie());
     }
 
     /// <summary>A query that has no room for a cookie is sent without one.</summary>

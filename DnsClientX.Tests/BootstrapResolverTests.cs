@@ -214,6 +214,7 @@ public sealed class BootstrapResolverTests : IDisposable {
                     await _udp.SendAsync(response, query.RemoteEndPoint, _stop.Token);
                 }
             } catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+              catch (SocketException) when (_stop.IsCancellationRequested) { }
         }
 
         private async Task TcpLoopAsync() {

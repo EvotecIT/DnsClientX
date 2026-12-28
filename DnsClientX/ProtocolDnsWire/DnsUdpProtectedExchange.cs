@@ -37,7 +37,7 @@ internal static class DnsUdpProtectedExchange {
         // Each repetition gives something up for this lookup or uses the one retry after BADCOOKIE, so this ends.
         while (true) {
             using UdpClient client = SocketBinding.CreateUdpClient(server.AddressFamily, configuration.LocalEndPoint);
-            client.Connect(new IPEndPoint(server, port));
+            SocketBinding.ConnectUdp(client, new IPEndPoint(server, port));
             DnsUdpServerState state = DnsUdpServerState.Get(((IPEndPoint)client.Client.LocalEndPoint!).Address, server, port);
 
             DnsMessage plain = build(null, null);
@@ -101,7 +101,8 @@ internal static class DnsUdpProtectedExchange {
                 } else if (confirms && silent && cookie != null) {
                     state.CookieGotNoReply(cookie);
                 }
-                bool badCookie = cookie != null && IsBadCookie(reply);
+                // Another lookup may have turned cookies off since the first BADCOOKIE, so the retry may have none.
+                bool badCookie = (cookie != null || sawBadCookie) && IsBadCookie(reply);
                 if (!badCookie || sawBadCookie) {
                     // A second reply, to a new ID and port, showed the same.
                     if (confirms && caseOptional && ChangesCase(reply)) {

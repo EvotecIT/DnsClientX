@@ -48,7 +48,7 @@
 
 ### Changed behavior
 
-- The default EDNS UDP size is 1232 bytes instead of 4096, in `Configuration`, `EdnsOptions` and `DnsMessageOptions`. Larger answers are truncated and use TCP. Set `UdpBufferSize` to keep the old size.
+- The default EDNS UDP size is 1232 bytes instead of 4096, in `Configuration`, `EdnsOptions` and `DnsMessageOptions`. Larger answers are truncated and use TCP. Where TCP port 53 is blocked or `UseTcpFallback` is off, set `UdpBufferSize` to keep the old size.
 - UDP lookups, and wire-format lookups over TLS, HTTPS and gRPC, include an EDNS record by default, so `Additional` can contain the server's `OPT` record. `EdnsOptions { EnableEdns = false }` leaves it out. Messages sent with `DnsWireQueryClient` get no cookie, padding or random case.
 - `DnsResponseCode` values from `BadSignature` to `BadCookie` were one too high and now match the assigned numbers, 16 to 23. `BadCookie` was reported as `BadTruncation`. Rebuild code that uses these names.
 - A DNS over HTTPS lookup that times out with `retryOnTransient: false` returns a failed response with `ErrorCode` set to `Timeout`, as UDP and TCP lookups do. Before, it threw `TaskCanceledException`. Canceling through the caller's token still throws.
