@@ -13,6 +13,7 @@ namespace DnsClientX {
             // The option header takes 4 octets, and a new OPT record 11 more.
             int unpaddedLength = bytes.Length + (hasOpt ? 4 : 15);
             int paddingLength = (PaddingBlockLength - unpaddedLength % PaddingBlockLength) % PaddingBlockLength;
+            if (!alwaysPad && unpaddedLength + paddingLength > ushort.MaxValue) return query;
             return BuildQuery(name, type, requestDnsSec, cfg, checkingDisabled, query.TransactionId,
                 new EdnsOption[] { new PaddingOption(paddingLength) });
         }

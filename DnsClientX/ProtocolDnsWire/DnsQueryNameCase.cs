@@ -34,12 +34,12 @@ internal static class DnsQueryNameCase {
 
     /// <summary>
     /// Puts the caller's spelling back into a reply that was already matched to the query. Compressed names point to the
-    /// question, so they follow it. Record owners that the server wrote out in full are restored one by one.
+    /// question, so they follow it. Labels of record owners that the server wrote out are restored one by one.
     /// </summary>
     internal static void Restore(byte[] sent, byte[] original, byte[] reply) {
         if (!DnsWireMessageParser.TryParseHeader(reply, out DnsWireHeaderInfo header) || header.QuestionCount != 1) return;
         int length = NameLength(sent);
-        if (reply.Length < NameOffset + length + 4) return;
+        if (reply.Length < NameOffset + length + 4 || !Matches(sent, NameOffset, reply, NameOffset, length, ignoreCase: true)) return;
         Buffer.BlockCopy(original, NameOffset, reply, NameOffset, length);
 
         int offset = NameOffset + length + 4;
@@ -47,10 +47,14 @@ internal static class DnsQueryNameCase {
         for (int record = 0; record < records; record++) {
             int owner = offset;
             if (!DnsWireMessageParser.TrySkipName(reply, ref offset)) return;
-            int ownerLength = offset - owner;
-            int suffix = NameOffset + length - ownerLength;
-            if (ownerLength > 1 && IsLabelStart(sent, suffix) && Matches(sent, suffix, reply, owner, ownerLength)) {
-                Buffer.BlockCopy(original, suffix, reply, owner, ownerLength);
+            // The written labels end at the root label, or at a pointer to the rest of the name in the question.
+            int end = owner;
+            while (reply[end] is > 0 and < 0xC0) end += reply[end] + 1;
+            int rest = reply[end] == 0 ? NameOffset + length - 1 : (reply[end] & 0x3F) << 8 | reply[end + 1];
+            int written = end - owner;
+            if (written > 0 && rest < NameOffset + length && IsLabelStart(sent, rest) && IsLabelStart(sent, rest - written)
+                && Matches(sent, rest - written, reply, owner, written)) {
+                Buffer.BlockCopy(original, rest - written, reply, owner, written);
             }
             if (offset + 10 > reply.Length) return;
             offset += 10 + (reply[offset + 8] << 8 | reply[offset + 9]);
@@ -70,9 +74,10 @@ internal static class DnsQueryNameCase {
         return label == offset;
     }
 
-    private static bool Matches(byte[] left, int leftOffset, byte[] right, int rightOffset, int length) {
+    private static bool Matches(byte[] left, int leftOffset, byte[] right, int rightOffset, int length, bool ignoreCase = false) {
         for (int index = 0; index < length; index++) {
-            if (left[leftOffset + index] != right[rightOffset + index]) return false;
+            byte one = left[leftOffset + index], other = right[rightOffset + index];
+            if (one != other && !(ignoreCase && IsLetter(one) && (one ^ other) == 0x20)) return false;
         }
         return true;
     }

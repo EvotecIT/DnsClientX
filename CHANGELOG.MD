@@ -35,12 +35,13 @@
 - Dynamic updates send quoted TXT and CAA values without the quotes and escapes, and keep separate TXT strings separate. To delete or expect a record that an earlier version stored with its quotes, escape them: `"\"text\""`.
 - DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
 - The first value of a repeated DNS-SD TXT key is used.
+- `DnsWireMessageParser.TryParseEdns` reads messages whose names have more than 50 labels.
 
 ### Security
 
 - UDP lookups send DNS cookies (RFC 7873, RFC 9018), ignore replies with a different client cookie and retry after `BADCOOKIE`. `Configuration.UseDnsCookies` turns them off.
-- UDP lookups send the name in random upper and lower case (DNS 0x20) and check that the reply repeats it. Responses keep the requested spelling. `Configuration.RandomizeQueryNameCase` turns it off.
-- Servers that cannot handle a cookie, EDNS or the name case are asked again without it, and it is left out for 15 minutes. The query without EDNS is also sent when the timeout is shorter than one second.
+- UDP lookups send the name in random upper and lower case (DNS 0x20) and check that a reply without the right cookie repeats it. Responses keep the requested spelling. `Configuration.RandomizeQueryNameCase` turns it off.
+- Servers that cannot handle a cookie, EDNS or the name case still work. A second query confirms it, and the protection is left out for 15 minutes. The query without EDNS is also sent when the timeout is shorter than one second.
 - Wire-format queries over TLS, HTTPS and gRPC are padded to a multiple of 128 bytes (RFC 8467), as DNS over QUIC queries already were. `Configuration.PadEncryptedQueries` turns it off.
 - Every UDP query opens its own socket, and the operating system picks the source port unless `LocalEndPoint` sets a fixed one. Windows picks consecutive ports by default, so the client asks it for random ones. A Windows version without that option keeps consecutive ports. Before, sequential lookups shared one port, which made forged replies easier.
 - Resolving from the root servers stops after 200 queries, 800 more for DNSSEC validation, or 15 times the timeout (30 seconds by default). These limits apply to each attempt; an attempt that reaches one is not retried. Resends and the TCP fallback of a query are not counted separately. At most five name servers without addresses are looked up per referral, three with an address are enough, and such lookups nest at most five deep (CVE-2020-12662).

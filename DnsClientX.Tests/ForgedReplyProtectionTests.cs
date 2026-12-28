@@ -168,19 +168,93 @@ public class ForgedReplyProtectionTests {
         using var server = new Server((query, send) => send(Reply(WithRequestedCase(query))));
         await AssertGenuine(server);
         Assert.Equal(2, server.Received.Count);
-        Assert.Equal(Name, QueryName(server.Received[1]));
         await AssertGenuine(server);
         Assert.Equal(3, server.Received.Count);
-        Assert.Equal(Name, QueryName(server.Received[2]));
+        Assert.Equal(new[] { false, false, true }, server.Received.Select(query => QueryName(query) == Name));
     }
 
-    /// <summary>The response shows the requested spelling, also where the server repeats the name in full.</summary>
+    /// <summary>A forged reply that came alone does not weaken later lookups, because the second query does not confirm it.</summary>
+    [Fact]
+    public async Task UnconfirmedReplyDoesNotTurnProtectionsOff() {
+        int queries = 0;
+        using var server = new Server((query, send) => {
+            int number = Interlocked.Increment(ref queries);
+            if (number is 2 or 4) send(Reply(WithRequestedCase(query), Forged));
+            if (number != 2) send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
+        });
+        for (int lookup = 0; lookup < 3; lookup++) await AssertGenuine(server);
+        Assert.Equal(4, server.Received.Count);
+        Assert.All(server.Received, query => Assert.NotEqual(Name, QueryName(query)));
+    }
+
+    /// <summary>An error reply turns cookies off only when the query without one gets an answer.</summary>
+    [Fact]
+    public async Task UnconfirmedErrorDoesNotTurnCookiesOff() {
+        int queries = 0;
+        using var server = new Server((query, send) => {
+            int number = Interlocked.Increment(ref queries);
+            if (number == 1) send(Reply(query, Forged, responseCode: 1));
+            if (number == 3) send(Reply(query));
+        });
+        using (ClientX client = server.CreateClient(600)) {
+            Assert.Equal(DnsQueryErrorCode.Timeout, (await client.Resolve(Name, DnsRecordType.A, retryOnTransient: false)).ErrorCode);
+        }
+        await AssertGenuine(server);
+        Assert.Equal(new[] { true, false, true }, server.Received.Select(HasOpt));
+    }
+
+    /// <summary>Queries that were lost before a server cookie arrived say nothing about a server that sends them.</summary>
+    [Fact]
+    public void LateSilenceKeepsTheServerCookie() {
+        var state = new DnsUdpServerState();
+        DnsUdpCookie sent = state.GetCookie()!;
+        state.LearnCookie(sent, sent.Client.Concat(ServerCookie).ToArray());
+        state.CookieGotNoReply(sent);
+        state.CookieGotNoReply(sent);
+        Assert.Equal(ServerCookie, state.GetCookie()?.Server);
+    }
+
+    /// <summary>Cookies also work for names with many labels.</summary>
+    [Fact]
+    public async Task ManyLabelsKeepTheCookie() {
+        string name = string.Join(".", Enumerable.Repeat("a", 127));
+        using var server = new Server((query, send) => {
+            byte[] full = ClientPart(query).Concat(ServerCookie).ToArray();
+            send(Cookie(query)!.SequenceEqual(full) ? Reply(query, cookie: full) : Reply(query, Forged, full, responseCode: 23));
+        });
+        using ClientX client = server.CreateClient();
+        Assert.Equal(DnsResponseCode.NoError, (await client.Resolve(name, DnsRecordType.A, retryOnTransient: false)).Status);
+        Assert.Equal(2, server.Received.Count);
+    }
+
+    /// <summary>A cookie counts only in an OPT record that belongs to the root name.</summary>
+    [Fact]
+    public void CookieNeedsAValidOptRecord() {
+        byte[] reply = Reply(new DnsMessage(Name, DnsRecordType.A, false).SerializeDnsWireFormat(), cookie: ServerCookie);
+        int owner = reply.Length - ServerCookie.Length - 15;
+        Assert.Equal(ServerCookie, Cookie(reply));
+        Assert.Null(Cookie(reply.Take(owner).Concat(new byte[] { 0xc0, 0x0c }).Concat(reply.Skip(owner + 1)).ToArray()));
+    }
+
+    /// <summary>Invalid options are reported to the caller instead of becoming a failed lookup.</summary>
+    [Fact]
+    public async Task InvalidOptionIsReportedBeforeTheLookup() {
+        var configuration = new Configuration("127.0.0.1", DnsRequestFormat.DnsOverUDP) {
+            EdnsOptions = new EdnsOptions { Subnet = new EdnsClientSubnetOption("invalid") }
+        };
+        await Assert.ThrowsAsync<ArgumentException>(() => DnsWireResolveUdp.ResolveWireFormatUdp("127.0.0.1", 1, Name,
+            DnsRecordType.A, false, false, false, configuration, 1, default));
+    }
+
+    /// <summary>The response shows the requested spelling, also where the server writes out some or all labels.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ResponseKeepsTheRequestedSpelling(bool uncompressed) {
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task ResponseKeepsTheRequestedSpelling(int writtenLabels) {
         const string name = "Forged-Reply.AbcdefghijklmnopqrstuvwxyZ.example";
-        using var server = new Server((query, send) => send(Reply(query, uncompressed: uncompressed)));
+        using var server = new Server((query, send) => send(Reply(query, writtenLabels: writtenLabels)));
         using ClientX client = server.CreateClient();
         DnsResponse response = await client.Resolve(name, DnsRecordType.A, retryOnTransient: false);
         Assert.NotEqual(name, QueryName(server.Received[0]));
@@ -283,6 +357,14 @@ public class ForgedReplyProtectionTests {
         Assert.False(HasOpt(Build()));
         configuration.EdnsOptions = null;
         Assert.True(HasPadding(Build()));
+        configuration.EdnsOptions = new EdnsOptions();
+        var filler = new FillerOption();
+        configuration.EdnsOptions.Options.Add(filler);
+        configuration.PadEncryptedQueries = false;
+        filler.Length = 65504 - Build().Length;
+        configuration.PadEncryptedQueries = true;
+        Assert.Equal(65504, Build().Length); // Padding would need 65536 bytes, more than a DNS message can have.
+        configuration.EdnsOptions = null;
         configuration.PadEncryptedQueries = false;
         Assert.False(HasOpt(Build()));
 
@@ -359,7 +441,7 @@ public class ForgedReplyProtectionTests {
 
     private static bool HasOpt(byte[] query) => query[11] != 0;
 
-    private static byte[] Reply(byte[] query, byte address = Genuine, byte[]? cookie = null, int responseCode = 0, bool uncompressed = false) {
+    private static byte[] Reply(byte[] query, byte address = Genuine, byte[]? cookie = null, int responseCode = 0, int writtenLabels = 0) {
         int end = QuestionEnd(query);
         var reply = new List<byte>(query.Take(end));
         reply[2] = 0x81;
@@ -367,7 +449,10 @@ public class ForgedReplyProtectionTests {
         reply[7] = (byte)(responseCode == 0 ? 1 : 0);
         reply[11] = (byte)(cookie == null ? 0 : 1);
         if (responseCode == 0) {
-            reply.AddRange(uncompressed ? query.Skip(12).Take(end - 16) : new byte[] { 0xc0, 0x0c });
+            int rest = 12;
+            for (int label = 0; label < writtenLabels; label++) rest += query[rest] + 1;
+            reply.AddRange(query.Skip(12).Take(rest - 12));
+            reply.AddRange(query[rest] == 0 ? new byte[] { 0 } : new byte[] { 0xc0, (byte)rest });
             reply.AddRange(new byte[] { 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, address });
         }
         if (cookie != null) {
@@ -388,6 +473,12 @@ public class ForgedReplyProtectionTests {
         byte[] frame = new[] { (byte)(reply.Length >> 8), (byte)reply.Length }.Concat(reply).ToArray();
         await stream.WriteAsync(frame, 0, frame.Length);
         return query;
+    }
+
+    private sealed class FillerOption : EdnsOption {
+        internal FillerOption() : base(65001) { }
+        internal int Length { get; set; }
+        protected override byte[] GetData() => new byte[Length];
     }
 
     private sealed class CaptureHandler : HttpMessageHandler {

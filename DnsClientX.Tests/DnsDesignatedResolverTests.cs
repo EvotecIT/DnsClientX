@@ -25,13 +25,14 @@ public class DnsDesignatedResolverTests {
                 UdpReceiveResult query = await TestUtilities.ReceiveUdpAsync(server.Client);
                 Assert.True(DnsWireMessageParser.TryParseQuestion(query.Buffer, 0, out DnsWireQuestionInfo question));
                 names.Add(question.Name.TrimEnd('.').ToLowerInvariant());
+                Assert.Equal(0, query.Buffer[11]); // The caller turned EDNS off.
                 Assert.Equal((ushort)DnsRecordType.SVCB, question.Type);
                 var answer = index == 0 ? DnsDiscoveryTestWire.Svcb("_dns.resolver.arpa", 0, "_dns.alias.example", ttl: 5) : DnsDiscoveryTestWire.Svcb("_dns.alias.example", 1, "resolver.example", "h2", 8443, "/q{?dns}", IPAddress.Parse("192.0.2.10"), ttl: 60);
                 byte[] response = DnsDiscoveryTestWire.Response(query.Buffer, answer);
                 await server.SendAsync(response, response.Length, query.RemoteEndPoint);
             }
         });
-        using var client = new ClientX(new Configuration("127.0.0.1", DnsRequestFormat.DnsOverUDP) { Port = port, TimeOut = 3000, UseTcpFallback = false });
+        using var client = new ClientX(new Configuration("127.0.0.1", DnsRequestFormat.DnsOverUDP) { Port = port, TimeOut = 3000, UseTcpFallback = false, EdnsOptions = new EdnsOptions { EnableEdns = false } });
         DateTimeOffset before = DateTimeOffset.UtcNow;
         DnsDesignatedResolver result = Assert.Single(await client.DiscoverDesignatedResolversAsync(new DnsDesignatedResolverDiscoveryOptions { Verify = false }, stop.Token));
         await responder;

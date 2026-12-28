@@ -1289,9 +1289,9 @@ It sends the message as given. The cookies, random name case and padding describ
 UDP lookups through `ClientX` are protected by default:
 
 - **DNS cookies** (RFC 7873, RFC 9018): each query carries a random cookie for that server, and a reply with a different one is ignored. The server's own cookie is remembered for the process, and `BADCOOKIE` is retried with the new cookie, then over TCP.
-- **Random name case** (DNS 0x20): `example.com` may be sent as `eXAmPlE.cOm`, and the reply has to repeat it. Responses show the name as you wrote it.
+- **Random name case** (DNS 0x20): `example.com` may be sent as `eXAmPlE.cOm`, and a reply without the right cookie has to repeat it. Responses show the name as you wrote it.
 
-Servers that reject or drop EDNS, stop sending cookies or change the case of names still work. The first lookups can take one more query, and the client leaves that protection out for the next 15 minutes.
+Servers that reject or drop EDNS, stop sending cookies or change the case of names still work. The first lookups can take one more query. When that confirms it, the client leaves that protection out for the next 15 minutes.
 
 Queries over TLS, HTTPS (wire format), gRPC and QUIC are padded to a multiple of 128 bytes (RFC 8467), so their length says less about the name. The default EDNS UDP size is 1232 bytes, which avoids IP fragmentation. Larger answers use TCP.
 

@@ -26,11 +26,13 @@ internal static class DnsUdpProtectedExchange {
         Configuration configuration, bool debug, CancellationToken cancellationToken) {
         var clock = Stopwatch.StartNew();
         bool allowCookie = configuration.UseDnsCookies && AllowsAutomaticCookie(configuration.EdnsOptions);
-        bool allowCase = configuration.RandomizeQueryNameCase;
+        // What a reply suggested about the server. It counts for this lookup only, until a new query confirms it.
+        bool caseOptional = false;
         bool cookieOptional = false;
+        bool cookiesRejected = false;
         bool sawBadCookie = false;
         int timeout = configuration.TimeOut;
-        // Each repetition turns something off for this lookup or uses the one retry after BADCOOKIE, so this ends.
+        // Each repetition gives something up for this lookup or uses the one retry after BADCOOKIE, so this ends.
         while (true) {
             using UdpClient client = SocketBinding.CreateUdpClient(server.AddressFamily, configuration.LocalEndPoint);
             client.Connect(new IPEndPoint(server, port));
@@ -44,7 +46,7 @@ internal static class DnsUdpProtectedExchange {
                 ? (byte[])plainBytes.Clone()
                 : build(plain.TransactionId, new EdnsOption[] { new CookieOption(cookie) }).SerializeDnsWireFormat();
             byte[] repeated = sent;
-            bool randomized = allowCase && state.RandomizeCase;
+            bool randomized = configuration.RandomizeQueryNameCase && state.RandomizeCase;
             if (randomized) DnsQueryNameCase.Randomize(sent);
             if (cookie is { Server: null }) {
                 // Some servers and middleboxes drop queries with EDNS or with a cookie, so the repeated query has none.
@@ -66,27 +68,25 @@ internal static class DnsUdpProtectedExchange {
             byte[]? replyCookie = cookie == null ? null : ReadCookie(reply);
 
             if (result.Verdict == DnsUdpReplyVerdict.Doubtful) {
-                // Only this reply came, so the server is taken to work this way. It is asked again with a new ID and
-                // port instead of trusting the reply, so a forged one gains nothing.
-                if (randomized && !DnsQueryNameCase.IsRepeated(sent, reply)) {
-                    state.StopRandomizingCase();
-                    allowCase = false;
-                }
-                if (cookieExpected && replyCookie == null) {
-                    state.MakeCookieOptional();
-                    cookieOptional = true;
-                }
+                // Only this reply came, so the server may work this way. It is asked again with a new ID and port
+                // instead of trusting the reply, so a forged one gains nothing.
+                if (ChangesCase(reply)) caseOptional = true;
+                if (cookieExpected && replyCookie == null) cookieOptional = true;
             } else if (cookie != null && replyCookie == null && RejectsCookies(reply)) {
-                state.StopCookies();
+                cookiesRejected = true;
                 allowCookie = false;
             } else {
                 if (cookie != null && replyCookie != null) {
                     state.LearnCookie(cookie, replyCookie);
                 } else if (cookie is { Server: null } && result.Repeated) {
-                    state.CookieGotNoReply();
+                    state.CookieGotNoReply(cookie);
                 }
                 bool badCookie = cookie != null && IsBadCookie(reply);
                 if (!badCookie || sawBadCookie) {
+                    // A second reply, to a new ID and port, showed the same. Later lookups leave the protection out.
+                    if (caseOptional && ChangesCase(reply)) state.StopRandomizingCase();
+                    if (cookieOptional && cookie != null && replyCookie == null && !DnsWireResolveUdp.IsTruncated(reply)) state.MakeCookieOptional();
+                    if (cookiesRejected && !RejectsCookies(reply)) state.StopCookies();
                     if (randomized) DnsQueryNameCase.Restore(sent, plainBytes, reply);
                     // RFC 7873 section 5.3: a second BADCOOKIE means that UDP will not work here.
                     return new DnsUdpProtectedReply(plain, reply, badCookie && configuration.UseTcpFallback);
@@ -99,6 +99,9 @@ internal static class DnsUdpProtectedExchange {
                 if (timeout == 0) throw new TimeoutException("The UDP query timed out.");
             }
 
+            bool ChangesCase(byte[] datagram) => randomized && (datagram[4] != 0 || datagram[5] != 0)
+                && !DnsQueryNameCase.IsRepeated(sent, datagram);
+
             DnsUdpReplyVerdict Judge(byte[] datagram) {
                 if (!DnsWireResolveUdp.IsReplyTo(plain, datagram)) return DnsUdpReplyVerdict.Ignore;
                 byte[]? received = cookie == null ? null : ReadCookie(datagram);
@@ -110,8 +113,7 @@ internal static class DnsUdpProtectedExchange {
                 }
                 // Nothing from a truncated reply is used when TCP follows, and its OPT record may be cut off.
                 if (configuration.UseTcpFallback && DnsWireResolveUdp.IsTruncated(datagram)) return DnsUdpReplyVerdict.Accept;
-                bool hasQuestion = datagram[4] != 0 || datagram[5] != 0;
-                return cookieExpected || (randomized && hasQuestion && !DnsQueryNameCase.IsRepeated(sent, datagram))
+                return cookieExpected || (!caseOptional && ChangesCase(datagram))
                     ? DnsUdpReplyVerdict.Doubtful : DnsUdpReplyVerdict.Accept;
             }
         }

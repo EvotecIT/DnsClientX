@@ -38,7 +38,7 @@ namespace DnsClientX {
                 name, type, requestDnsSec, endpointConfiguration,
                 checkingDisabled: endpointConfiguration.CheckingDisabled || validateDnsSec, transactionId, additionalOptions);
             // Reject invalid names and options before any network access.
-            Build(null, null);
+            Build(null, null).SerializeDnsWireFormat();
 
             if (debug) Settings.Logger.WriteDebug($"Query Name: {name} type: {type}");
 

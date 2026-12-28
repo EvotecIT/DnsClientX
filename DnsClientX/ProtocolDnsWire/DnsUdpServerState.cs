@@ -82,8 +82,10 @@ internal sealed class DnsUdpServerState {
     }
 
     /// <summary>Counts a query with a cookie that got no reply until it was repeated without one.</summary>
-    internal void CookieGotNoReply() {
+    internal void CookieGotNoReply(DnsUdpCookie sent) {
         lock (_gate) {
+            // A cookie that arrived after this query was sent shows that the server does answer them.
+            if (_serverCookie != null || !ReferenceEquals(sent.Client, _clientCookie)) return;
             if (++_silentQueries >= SilentQueriesBeforeAdapting) StopCookiesCore();
         }
     }
