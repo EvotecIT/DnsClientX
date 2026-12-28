@@ -167,13 +167,15 @@ namespace DnsClientX.Tests {
 
         /// <summary>When the servers of a known zone fail, the root is asked, and those servers are not asked again.</summary>
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task TraceFromRoot_FallsBackToTheRoot(bool rootKnowsOtherServers) {
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        public async Task TraceFromRoot_FallsBackToTheRoot(bool rootKnowsOtherServers, bool authoritativeError) {
             DnsRootTrace trace = await TraceAsync("www.example.com", DnsRecordType.A, minimize: false, (index, name, _, query) => index switch {
                 0 => Referral(query, "com", "ns.com"),
                 1 => Authoritative(query, name, DnsRecordType.CNAME, Name("www.other.com")),
-                2 => ServerFailure(query),
+                2 => ServerFailure(query, authoritativeError),
                 3 => Referral(query, rootKnowsOtherServers ? "other.com" : "com", "ns.com"),
                 _ => Address(query, name, new byte[] { 192, 0, 2, 80 })
             });
@@ -189,6 +191,24 @@ namespace DnsClientX.Tests {
             }
             Assert.Equal(expected, trace.Steps.Select(step => (step.Zone, step.Name)));
             Assert.Equal(rootKnowsOtherServers ? DnsResponseCode.NoError : DnsResponseCode.ServerFailure, trace.Response.Status);
+        }
+
+        /// <summary>A rejected reply of a known zone stays rejected after the root was asked, and does not hide a failure of the root.</summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task TraceFromRoot_KeepsARejectedReplyOutOfTheFallback(bool rootAnswers) {
+            DnsRootTrace trace = await TraceAsync("www.example.com", DnsRecordType.A, minimize: false, (index, name, _, query) => index switch {
+                0 => Referral(query, "com", "ns.com"),
+                1 => Authoritative(query, name, DnsRecordType.CNAME, Name("www.other.com")),
+                2 => NonAuthoritativeAddress(query, name, new byte[] { 192, 0, 2, 80 }),
+                _ => rootAnswers ? Referral(query, "com", "ns.com") : ServerFailure(query)
+            });
+
+            Assert.Equal(4, trace.Steps.Count);
+            Assert.Equal(DnsResponseCode.ServerFailure, trace.Response.Status);
+            Assert.Equal(DnsRecordType.CNAME, Assert.Single(trace.Response.Answers).Type);
+            Assert.Equal(rootAnswers, (trace.Response.Error ?? string.Empty).Contains("non-authoritative"));
         }
 
         /// <summary>Servers that refer to a zone above their own do not become the servers of that zone for other names.</summary>
@@ -666,8 +686,8 @@ namespace DnsClientX.Tests {
             return output.ToArray();
         }
 
-        private static byte[] ServerFailure(byte[] query) {
-            using var output = HeaderAndQuestion(query, flags: 0x8002, answers: 0, authorities: 0, additional: 0);
+        private static byte[] ServerFailure(byte[] query, bool authoritative = false) {
+            using var output = HeaderAndQuestion(query, flags: (ushort)(authoritative ? 0x8402 : 0x8002), answers: 0, authorities: 0, additional: 0);
             return output.ToArray();
         }
 

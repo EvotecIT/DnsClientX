@@ -319,6 +319,7 @@ namespace DnsClientX {
                 string? failedZone = null;
                 IReadOnlyList<string> failedServers = Array.Empty<string>();
                 DnsResponse? failedResponse = null;
+                bool failedWithRejection = false;
                 // A server can also refer to a zone that it is not responsible for. Nothing learned after that is remembered.
                 bool insideDelegation = true;
                 DnsResponse? lastResponse = null;
@@ -407,7 +408,9 @@ namespace DnsClientX {
                             return MergeAliasResponse(response, aliasResponse);
                         }
 
-                        if (response.IsAuthoritativeAnswer) {
+                        // An error of a remembered server is not final, because the next one or the root can still lead to an answer.
+                        if (response.IsAuthoritativeAnswer
+                            && (rememberedZone == null || response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain))) {
                             if (step != null && response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain)) {
                                 step.Outcome = response.Status == DnsResponseCode.NoError
                                     ? DnsRootTraceOutcome.NoRecords : DnsRootTraceOutcome.NameDoesNotExist;
@@ -444,7 +447,8 @@ namespace DnsClientX {
                         }
                         if (moreServers.Length > 0) {
                             if (insideDelegation && !limited) {
-                                state.Delegations[currentZone] = moreServers;
+                                // The servers that just failed come last, because they may only have failed for this name.
+                                state.Delegations[currentZone] = moreServers.Union(allServers, StringComparer.OrdinalIgnoreCase).ToArray();
                             }
                             currentServers = moreServers;
                             continue;
@@ -456,6 +460,8 @@ namespace DnsClientX {
                         failedZone = rememberedZone;
                         failedServers = currentServers;
                         failedResponse = lastResponse;
+                        failedWithRejection = rejectedNonAuthoritativeTerminal;
+                        rejectedNonAuthoritativeTerminal = false;
                         rememberedZone = null;
                         currentServers = state.RootServers;
                         currentBailiwick = ".";
@@ -508,6 +514,7 @@ namespace DnsClientX {
                         currentServers = nextServers.Except(failedServers, StringComparer.OrdinalIgnoreCase).ToArray();
                         if (currentServers.Count == 0) {
                             lastResponse = failedResponse;
+                            rejectedNonAuthoritativeTerminal = failedWithRejection;
                         }
                     }
                     currentBailiwick = referral.Zone;
