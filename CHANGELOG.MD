@@ -34,6 +34,7 @@
 - Updates can be signed with a Kerberos login (GSS-TSIG), as secure dynamic updates of Active Directory need. Set `Configuration.GssTsig` or use `Invoke-DnsUpdate -Kerberos`.
 - Zone file owners that look like a TTL, class or record type, such as `10`, `ns` and `mx`, are read as owners.
 - Dynamic updates send quoted TXT and CAA values without the quotes and escapes, and keep separate TXT strings separate. To delete or expect a record that an earlier version stored with its quotes, escape them: `"\"text\""`.
+- SMIMEA, SSHFP, URI, HINFO, OPENPGPKEY, CERT, CDS and CDNSKEY records are returned as typed records. Before, they were returned as `UnknownRecord`.
 - DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
 - The first value of a repeated DNS-SD TXT key is used.
 - `DnsWireMessageParser.TryParseEdns` reads messages whose names have more than 50 labels.
