@@ -167,15 +167,18 @@ namespace DnsClientX.Tests {
 
         /// <summary>When the servers of a known zone fail, the root is asked, and those servers are not asked again.</summary>
         [Theory]
-        [InlineData(true, false)]
-        [InlineData(true, true)]
-        [InlineData(false, false)]
-        [InlineData(false, true)]
-        public async Task TraceFromRoot_FallsBackToTheRoot(bool rootKnowsOtherServers, bool authoritativeError) {
+        [InlineData(true, 0x8002, false)]
+        [InlineData(true, 0x8402, false)]
+        [InlineData(true, 0x8402, true)]
+        [InlineData(false, 0x8002, false)]
+        [InlineData(false, 0x8402, false)]
+        [InlineData(false, 0x8402, true)]
+        public async Task TraceFromRoot_FallsBackToTheRoot(bool rootKnowsOtherServers, int errorFlags, bool errorHasAnswer) {
             DnsRootTrace trace = await TraceAsync("www.example.com", DnsRecordType.A, minimize: false, (index, name, _, query) => index switch {
                 0 => Referral(query, "com", "ns.com"),
                 1 => Authoritative(query, name, DnsRecordType.CNAME, Name("www.other.com")),
-                2 => ServerFailure(query, authoritativeError),
+                2 when errorHasAnswer => Authoritative(query, name, DnsRecordType.A, new byte[] { 192, 0, 2, 1 }, (ushort)errorFlags),
+                2 => ServerFailure(query, (ushort)errorFlags),
                 3 => Referral(query, rootKnowsOtherServers ? "other.com" : "com", "ns.com"),
                 _ => Address(query, name, new byte[] { 192, 0, 2, 80 })
             });
@@ -195,15 +198,16 @@ namespace DnsClientX.Tests {
 
         /// <summary>A rejected reply of a known zone stays rejected after the root was asked, and does not hide a failure of the root.</summary>
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task TraceFromRoot_KeepsARejectedReplyOutOfTheFallback(bool rootAnswers) {
+        [InlineData(true, 10)]
+        [InlineData(true, 3)]
+        [InlineData(false, 10)]
+        public async Task TraceFromRoot_KeepsARejectedReplyOutOfTheFallback(bool rootAnswers, int maxHops) {
             DnsRootTrace trace = await TraceAsync("www.example.com", DnsRecordType.A, minimize: false, (index, name, _, query) => index switch {
                 0 => Referral(query, "com", "ns.com"),
                 1 => Authoritative(query, name, DnsRecordType.CNAME, Name("www.other.com")),
                 2 => NonAuthoritativeAddress(query, name, new byte[] { 192, 0, 2, 80 }),
                 _ => rootAnswers ? Referral(query, "com", "ns.com") : ServerFailure(query)
-            });
+            }, maxHops);
 
             Assert.Equal(4, trace.Steps.Count);
             Assert.Equal(DnsResponseCode.ServerFailure, trace.Response.Status);
@@ -233,7 +237,7 @@ namespace DnsClientX.Tests {
 
         /// <summary>Traces a name against one loopback server that plays every name server.</summary>
         private static async Task<DnsRootTrace> TraceAsync(string name, DnsRecordType type, bool minimize,
-            Func<int, string, DnsRecordType, byte[], byte[]> answer) {
+            Func<int, string, DnsRecordType, byte[], byte[]> answer, int maxHops = 10) {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
             int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
@@ -250,7 +254,7 @@ namespace DnsClientX.Tests {
             // A query that is sent again would change the order of the replies.
             client.EndpointConfiguration.TimeOut = 10000;
             DnsRootTrace trace = await client.TraceFromRootAsync(name, type, new[] { "127.0.0.1" },
-                port: port, cancellationToken: timeout.Token);
+                maxHops, port: port, cancellationToken: timeout.Token);
             timeout.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => responder);
             return trace;
@@ -686,8 +690,8 @@ namespace DnsClientX.Tests {
             return output.ToArray();
         }
 
-        private static byte[] ServerFailure(byte[] query, bool authoritative = false) {
-            using var output = HeaderAndQuestion(query, flags: (ushort)(authoritative ? 0x8402 : 0x8002), answers: 0, authorities: 0, additional: 0);
+        private static byte[] ServerFailure(byte[] query, ushort flags = 0x8002) {
+            using var output = HeaderAndQuestion(query, flags, answers: 0, authorities: 0, additional: 0);
             return output.ToArray();
         }
 
@@ -737,8 +741,8 @@ namespace DnsClientX.Tests {
         private static byte[] Address(byte[] query, string owner, byte[] address) =>
             Authoritative(query, owner, DnsRecordType.A, address);
 
-        private static byte[] Authoritative(byte[] query, string owner, DnsRecordType type, byte[] rdata) {
-            using var output = HeaderAndQuestion(query, flags: 0x8400, answers: 1, authorities: 0, additional: 0);
+        private static byte[] Authoritative(byte[] query, string owner, DnsRecordType type, byte[] rdata, ushort flags = 0x8400) {
+            using var output = HeaderAndQuestion(query, flags, answers: 1, authorities: 0, additional: 0);
             Resource(output, owner, type, rdata);
             return output.ToArray();
         }

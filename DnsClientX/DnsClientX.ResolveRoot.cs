@@ -319,7 +319,6 @@ namespace DnsClientX {
                 string? failedZone = null;
                 IReadOnlyList<string> failedServers = Array.Empty<string>();
                 DnsResponse? failedResponse = null;
-                bool failedWithRejection = false;
                 // A server can also refer to a zone that it is not responsible for. Nothing learned after that is remembered.
                 bool insideDelegation = true;
                 DnsResponse? lastResponse = null;
@@ -381,13 +380,16 @@ namespace DnsClientX {
 
                         bool hasRequestedAnswer = HasRequestedAnswer(response, name, type);
                         string? aliasTarget = FindAliasTarget(response, name);
-                        if (response.IsAuthoritativeAnswer && hasRequestedAnswer) {
+                        // An error of a remembered server is not final, because the next one or the root can still lead to an answer.
+                        bool isFinalReply = response.IsAuthoritativeAnswer
+                            && (rememberedZone == null || response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain));
+                        if (isFinalReply && hasRequestedAnswer) {
                             if (step != null) step.Outcome = DnsRootTraceOutcome.Answer;
                             state.ValidationSegments.Add(new RootDnsSecSegment(response, name, type, aliasOnly: false));
                             return response;
                         }
 
-                        if (response.IsAuthoritativeAnswer && aliasTarget != null) {
+                        if (isFinalReply && aliasTarget != null) {
                             if (step != null) {
                                 step.Outcome = DnsRootTraceOutcome.Alias;
                                 step.AliasTarget = aliasTarget;
@@ -408,9 +410,7 @@ namespace DnsClientX {
                             return MergeAliasResponse(response, aliasResponse);
                         }
 
-                        // An error of a remembered server is not final, because the next one or the root can still lead to an answer.
-                        if (response.IsAuthoritativeAnswer
-                            && (rememberedZone == null || response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain))) {
+                        if (isFinalReply) {
                             if (step != null && response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain)) {
                                 step.Outcome = response.Status == DnsResponseCode.NoError
                                     ? DnsRootTraceOutcome.NoRecords : DnsRootTraceOutcome.NameDoesNotExist;
@@ -419,10 +419,11 @@ namespace DnsClientX {
                             return response;
                         }
 
-                        if (hasRequestedAnswer
-                            || aliasTarget != null
-                            || response.Status == DnsResponseCode.NXDomain
-                            || HasNegativeSoa(response)) {
+                        if (!response.IsAuthoritativeAnswer
+                            && (hasRequestedAnswer
+                                || aliasTarget != null
+                                || response.Status == DnsResponseCode.NXDomain
+                                || HasNegativeSoa(response))) {
                             rejectedNonAuthoritativeTerminal = true;
                         }
 
@@ -446,7 +447,7 @@ namespace DnsClientX {
                             moreServers = moreServers.Except(failedServers, StringComparer.OrdinalIgnoreCase).ToArray();
                         }
                         if (moreServers.Length > 0) {
-                            if (insideDelegation && !limited) {
+                            if (insideDelegation && !lookupsLimited) {
                                 // The servers that just failed come last, because they may only have failed for this name.
                                 state.Delegations[currentZone] = moreServers.Union(allServers, StringComparer.OrdinalIgnoreCase).ToArray();
                             }
@@ -459,8 +460,10 @@ namespace DnsClientX {
                         // All remembered servers failed. The root can lead to servers that were passed over before.
                         failedZone = rememberedZone;
                         failedServers = currentServers;
-                        failedResponse = lastResponse;
-                        failedWithRejection = rejectedNonAuthoritativeTerminal;
+                        // A rejected reply is not kept, so it can't become the result when the root leads to the same servers.
+                        failedResponse = rejectedNonAuthoritativeTerminal
+                            ? CreateRootFailure(name, type, "Iterative resolution rejected a non-authoritative terminal response.")
+                            : lastResponse;
                         rejectedNonAuthoritativeTerminal = false;
                         rememberedZone = null;
                         currentServers = state.RootServers;
@@ -514,7 +517,6 @@ namespace DnsClientX {
                         currentServers = nextServers.Except(failedServers, StringComparer.OrdinalIgnoreCase).ToArray();
                         if (currentServers.Count == 0) {
                             lastResponse = failedResponse;
-                            rejectedNonAuthoritativeTerminal = failedWithRejection;
                         }
                     }
                     currentBailiwick = referral.Zone;
