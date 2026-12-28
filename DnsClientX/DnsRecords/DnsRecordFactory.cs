@@ -133,7 +133,8 @@ public static class DnsRecordFactory {
                 if (smimea.Length == 4 &&
                     byte.TryParse(smimea[0], out var smimeaUsage) &&
                     byte.TryParse(smimea[1], out var smimeaSelector) &&
-                    byte.TryParse(smimea[2], out var smimeaMatching)) {
+                    byte.TryParse(smimea[2], out var smimeaMatching) &&
+                    IsHex(smimea[3])) {
                     return new SmimeaRecord(smimeaUsage, smimeaSelector, smimeaMatching, smimea[3]);
                 }
                 break;
@@ -141,7 +142,8 @@ public static class DnsRecordFactory {
                 var sshfp = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (sshfp.Length == 3 &&
                     byte.TryParse(sshfp[0], out var sshAlgorithm) &&
-                    byte.TryParse(sshfp[1], out var fingerprintType)) {
+                    byte.TryParse(sshfp[1], out var fingerprintType) &&
+                    IsHex(sshfp[2])) {
                     return new SshfpRecord(sshAlgorithm, fingerprintType, sshfp[2]);
                 }
                 break;
@@ -149,8 +151,9 @@ public static class DnsRecordFactory {
                 var cds = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (cds.Length == 4 &&
                     ushort.TryParse(cds[0], out var cdsKeyTag) &&
-                    Enum.TryParse<DnsKeyAlgorithm>(cds[1], true, out var cdsAlgorithm) &&
-                    byte.TryParse(cds[2], out var cdsDigestType)) {
+                    TryParseAlgorithm(cds[1], out var cdsAlgorithm) &&
+                    byte.TryParse(cds[2], out var cdsDigestType) &&
+                    IsHex(cds[3])) {
                     return new CdsRecord(cdsKeyTag, cdsAlgorithm, cdsDigestType, cds[3]);
                 }
                 break;
@@ -159,7 +162,8 @@ public static class DnsRecordFactory {
                 if (cdnskey.Length == 4 &&
                     ushort.TryParse(cdnskey[0], out var cdnskeyFlags) &&
                     byte.TryParse(cdnskey[1], out var cdnskeyProtocol) &&
-                    Enum.TryParse<DnsKeyAlgorithm>(cdnskey[2], true, out var cdnskeyAlgorithm)) {
+                    TryParseAlgorithm(cdnskey[2], out var cdnskeyAlgorithm) &&
+                    IsBase64(cdnskey[3])) {
                     return new CdnsKeyRecord(cdnskeyFlags, cdnskeyProtocol, cdnskeyAlgorithm, cdnskey[3]);
                 }
                 break;
@@ -215,11 +219,7 @@ public static class DnsRecordFactory {
             return new UnknownRecord(data);
         }
         string encoded = string.Concat(fields.Skip(first));
-        try {
-            if (Base64Text.Decode(encoded).Length == 0) {
-                return new UnknownRecord(data);
-            }
-        } catch (FormatException) {
+        if (!IsBase64(encoded)) {
             return new UnknownRecord(data);
         }
         if (type == DnsRecordType.OPENPGPKEY) {
@@ -227,10 +227,25 @@ public static class DnsRecordFactory {
         }
         return TryParseCertificateType(fields[0], out ushort certificateType)
             && ushort.TryParse(fields[1], out ushort keyTag)
-            && Enum.TryParse(fields[2], true, out DnsKeyAlgorithm algorithm)
-            && (int)algorithm is >= 0 and <= byte.MaxValue
+            && TryParseAlgorithm(fields[2], out DnsKeyAlgorithm algorithm)
             ? new CertRecord(certificateType, keyTag, algorithm, encoded)
             : new UnknownRecord(data);
+    }
+
+    /// <summary>Reads an algorithm by name or number. Numbers without a name are kept when they fit the field.</summary>
+    private static bool TryParseAlgorithm(string value, out DnsKeyAlgorithm algorithm) =>
+        Enum.TryParse(value, true, out algorithm) && (int)algorithm is >= 0 and <= byte.MaxValue;
+
+    private static bool IsHex(string value) =>
+        value.Length > 0 && value.Length % 2 == 0
+        && value.All(character => character is (>= '0' and <= '9') or (>= 'a' and <= 'f') or (>= 'A' and <= 'F'));
+
+    private static bool IsBase64(string value) {
+        try {
+            return Base64Text.Decode(value).Length > 0;
+        } catch (FormatException) {
+            return false;
+        }
     }
 
     private static bool TryParseCertificateType(string value, out ushort type) {

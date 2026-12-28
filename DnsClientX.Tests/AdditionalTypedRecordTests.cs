@@ -109,6 +109,12 @@ public class AdditionalTypedRecordTests {
     [InlineData(DnsRecordType.CERT, "PKIX 1 8")]
     [InlineData(DnsRecordType.CERT, "OTHER 1 8 mQECAw==")]
     [InlineData(DnsRecordType.CDS, "12345 13 2")]
+    [InlineData(DnsRecordType.SMIMEA, "3 0 1 XYZ0")]
+    [InlineData(DnsRecordType.SSHFP, "4 2 abc")]
+    [InlineData(DnsRecordType.CDS, "12345 13 2 XYZ0")]
+    [InlineData(DnsRecordType.CDS, "12345 256 2 abcd")]
+    [InlineData(DnsRecordType.CDNSKEY, "257 3 -1 AA==")]
+    [InlineData(DnsRecordType.CDNSKEY, "257 3 ECDSAP256SHA256 !")]
     [InlineData(DnsRecordType.CDNSKEY, "257 3 mQECAw==")]
     public void MalformedDataIsKept(DnsRecordType type, string raw) {
         Assert.Equal(raw, Parse<UnknownRecord>(type, raw).Data);
