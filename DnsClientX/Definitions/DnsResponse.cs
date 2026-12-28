@@ -64,9 +64,13 @@ namespace DnsClientX {
         [JsonPropertyName("response_source")]
         public DnsResponseSource ResponseSource { get; internal set; } = DnsResponseSource.Network;
 
-        /// <summary>Gets whether the response was served from the TTL-bounded response cache.</summary>
+        /// <summary>Gets whether the response was served from the response cache, also when it has expired.</summary>
         [JsonIgnore]
-        public bool ServedFromCache => ResponseSource == DnsResponseSource.Cache;
+        public bool ServedFromCache => ResponseSource is DnsResponseSource.Cache or DnsResponseSource.StaleCache;
+
+        /// <summary>An expired answer to use instead when every attempt fails.</summary>
+        internal DnsResponse? StaleReplacement { get; set; }
+        internal string? StaleCacheKey { get; set; }
 
         /// <summary>
         /// Indicates whether the response was truncated. This can occur if the response is larger than the maximum size allowed by the transmission channel.

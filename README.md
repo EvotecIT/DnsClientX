@@ -851,6 +851,18 @@ Positive answers use the lowest answer TTL, including aliases. Negative `NoError
 
 The response cache is shared by cache-enabled clients in the process. `ClientX.GetResponseCacheStatistics()`, `ClientX.ResponseCacheCapacity`, `ClientX.ClearResponseCache()`, and `ClientX.InvalidateResponseCache(name, type)` expose its management. Entries remain separated by resolver, transport and DNSSEC policy. Statistics count internal lookups, including single-flight checks; they are not query counts. PowerShell exposes `Get-DnsCache` and `Clear-DnsCache [-Name example.com] [-Type A]`. The reusable `ResolveDnsRequest` and `Resolve-Dns` cache options work with single and multiple resolvers.
 
+Two options of `ClientX` keep names usable when servers are slow or down. Both are off by default:
+
+```csharp
+using var client = new ClientX(DnsEndpoint.Cloudflare, enableCache: true) {
+    MaxStaleAge = TimeSpan.FromHours(6),
+    RefreshCacheEarly = true
+};
+```
+
+- `MaxStaleAge` allows an expired answer when no server can be reached (RFC 8767). All attempts are made first, unless the same lookup failed in the last 30 seconds. `ResponseSource` is then `StaleCache` and the record TTLs are 30 seconds. An answer such as `Refused`, a plain `ServerFailure` or a DNSSEC failure is returned as it is. Negative answers are not kept, and answers validated with DNSSEC are not used after their signatures expire.
+- `RefreshCacheEarly` looks up an answer again in the background when it is used in the last tenth of its lifetime, so the caller does not wait.
+
 - PowerShell:
 
 ```powershell
@@ -1544,7 +1556,7 @@ DnsClientTelemetry.QueryCompleted += (_, query) =>
 
 `LocalEndPoint` is supported for UDP, TCP, DoT, and DoQ queries and for RFC 2136 updates through the shared TCP engine. HTTP-based transports reject it explicitly because `HttpClient` does not expose a portable per-query source binding. Modern targets also emit `ActivitySource` spans and `Meter` counters under the name `DnsClientX`; when no event, activity, or meter listener is attached, query telemetry does not allocate a scope.
 
-When response caching is enabled, `DnsResponse.ResponseSource` reports `Network`, `Cache`, or `CoalescedNetwork`. Concurrent misses on the same `ClientX` share one in-flight query when their answer identity and captured transport timeout match. Each caller receives an independent response clone. Live queries stay with their transport owner; completed cached answers can be reused by other clients. Canceling one waiter preserves surviving waiters. When the final waiter leaves, cancellation waits for transport cleanup before releasing the caller's admission slot.
+When response caching is enabled, `DnsResponse.ResponseSource` reports `Network`, `Cache`, `CoalescedNetwork`, or `StaleCache`. Concurrent misses on the same `ClientX` share one in-flight query when their answer identity and captured transport timeout match. Each caller receives an independent response clone. Live queries stay with their transport owner; completed cached answers can be reused by other clients. Canceling one waiter preserves surviving waiters. When the final waiter leaves, cancellation waits for transport cleanup before releasing the caller's admission slot.
 
 ### Bootstrap and resolver identity
 

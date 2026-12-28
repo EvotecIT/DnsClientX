@@ -7,6 +7,10 @@ using System.Collections.Generic;
 namespace DnsClientX {
     /// <summary>Stores independent response snapshots with bounded lifetimes and storage.</summary>
     internal sealed class DnsResponseCache : IDisposable {
+        private const double RefreshAfterLifetimeShare = 0.9;
+        // Both recommended by RFC 8767.
+        private const int StaleTtlSeconds = 30;
+        private const int FailureRecheckSeconds = 30;
         private readonly Dictionary<string, CacheEntry> _cache = new(StringComparer.Ordinal);
         private readonly object _gate = new();
         private readonly Timer _cleanupTimer;
@@ -25,11 +29,12 @@ namespace DnsClientX {
 
         private sealed class CacheEntry {
             internal CacheEntry(DnsResponse response, DateTimeOffset expiration, long insertedTimestamp,
-                TimeSpan lifetime, LinkedListNode<string> node, string? name, DnsRecordType? type) {
+                TimeSpan lifetime, TimeSpan staleLifetime, LinkedListNode<string> node, string? name, DnsRecordType? type) {
                 Response = response;
                 Expiration = expiration;
                 InsertedTimestamp = insertedTimestamp;
                 Lifetime = lifetime;
+                StaleLifetime = staleLifetime;
                 Node = node;
                 Name = name;
                 Type = type;
@@ -38,6 +43,10 @@ namespace DnsClientX {
             public DateTimeOffset Expiration { get; }
             internal long InsertedTimestamp { get; }
             internal TimeSpan Lifetime { get; }
+            /// <summary>How long the entry is kept after it expires.</summary>
+            internal TimeSpan StaleLifetime { get; }
+            internal bool RefreshStarted { get; set; }
+            internal long? StaleUseUntil { get; set; }
             internal LinkedListNode<string> Node { get; }
             internal string? Name { get; }
             internal DnsRecordType? Type { get; }
@@ -45,6 +54,9 @@ namespace DnsClientX {
                 Math.Max(0, (timestamp - InsertedTimestamp) / (double)Stopwatch.Frequency);
             internal bool IsExpired(DateTimeOffset utcNow, long timestamp) =>
                 utcNow >= Expiration || ElapsedSeconds(timestamp) >= Lifetime.TotalSeconds;
+            internal bool IsPastStaleLifetime(DateTimeOffset utcNow, long timestamp) =>
+                utcNow - Expiration >= StaleLifetime
+                || ElapsedSeconds(timestamp) >= Lifetime.TotalSeconds + StaleLifetime.TotalSeconds;
         }
 
         internal int Capacity {
@@ -53,20 +65,38 @@ namespace DnsClientX {
                 if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value), "Cache capacity must be positive.");
                 lock (_gate) {
                     _capacity = value;
-                    CleanupExpired(DateTimeOffset.UtcNow, Stopwatch.GetTimestamp());
+                    DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+                    long timestamp = Stopwatch.GetTimestamp();
+                    CleanupExpired(utcNow, timestamp);
+                    TrimStale(utcNow, timestamp);
                     TrimToCapacity();
                 }
             }
         }
 
         /// <summary>Returns an aged independent response, preserving original wire evidence.</summary>
-        public bool TryGet(string key, [NotNullWhen(true)] out DnsResponse? response) {
+        public bool TryGet(string key, [NotNullWhen(true)] out DnsResponse? response) =>
+            TryGet(key, claimRefresh: false, out response, out _);
+
+        /// <summary>
+        /// Returns an aged independent response. With <paramref name="claimRefresh"/>, one caller per entry is told to
+        /// refresh it when a tenth of its lifetime or less remains.
+        /// </summary>
+        internal bool TryGet(string key, bool claimRefresh, [NotNullWhen(true)] out DnsResponse? response, out bool refreshDue) {
+            refreshDue = false;
             CacheEntry? found = null;
             long timestamp = Stopwatch.GetTimestamp();
             lock (_gate) {
                 if (_cache.TryGetValue(key, out var entry)) {
-                    if (!entry.IsExpired(DateTimeOffset.UtcNow, timestamp)) found = entry;
-                    else {
+                    DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+                    if (!entry.IsExpired(utcNow, timestamp)) {
+                        found = entry;
+                        if (claimRefresh && !entry.RefreshStarted
+                            && entry.ElapsedSeconds(timestamp) >= entry.Lifetime.TotalSeconds * RefreshAfterLifetimeShare) {
+                            entry.RefreshStarted = true;
+                            refreshDue = true;
+                        }
+                    } else if (entry.IsPastStaleLifetime(utcNow, timestamp)) {
                         Remove(entry.Node);
                         _expiredEntries++;
                     }
@@ -87,8 +117,60 @@ namespace DnsClientX {
             return false;
         }
 
+        /// <summary>
+        /// Returns an expired entry. Before a lookup, it is returned only for a short time after <see cref="MarkUnreachable"/>.
+        /// </summary>
+        internal bool TryGetStale(string key, TimeSpan maximumAge, bool lookupFailed, [NotNullWhen(true)] out DnsResponse? response) {
+            response = null;
+            CacheEntry? entry;
+            long timestamp = Stopwatch.GetTimestamp();
+            lock (_gate) {
+                DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+                if (!_cache.TryGetValue(key, out entry) || !entry.IsExpired(utcNow, timestamp)
+                    || entry.IsPastStaleLifetime(utcNow, timestamp)
+                    || entry.ElapsedSeconds(timestamp) - entry.Lifetime.TotalSeconds > maximumAge.TotalSeconds) return false;
+                if (!lookupFailed && !(timestamp < entry.StaleUseUntil)) {
+                    return false;
+                }
+            }
+            response = entry.Response.Clone();
+            response.ResponseSource = DnsResponseSource.StaleCache;
+            response.StaleCacheKey = key;
+            response.TransportElapsed = null;
+            SetStaleTtl(response.Answers);
+            SetStaleTtl(response.Authorities);
+            SetStaleTtl(response.Additional);
+            response.RefreshDerivedData();
+            return true;
+        }
+
+        /// <summary>
+        /// Returns the expired entry for a short time without a new lookup, so that callers do not wait for the same
+        /// unreachable server again (RFC 8767).
+        /// </summary>
+        internal void MarkUnreachable(string key) {
+            lock (_gate) {
+                if (_cache.TryGetValue(key, out CacheEntry? entry)) {
+                    entry.StaleUseUntil = Stopwatch.GetTimestamp() + FailureRecheckSeconds * Stopwatch.Frequency;
+                }
+            }
+        }
+
+        private static void SetStaleTtl(DnsAnswer[]? records) {
+            if (records == null) {
+                return;
+            }
+            for (int index = 0; index < records.Length; index++) {
+                if (records[index].Type != DnsRecordType.OPT) {
+                    records[index].TTL = StaleTtlSeconds;
+                }
+            }
+        }
+
         private static void AgeRecords(DnsAnswer[]? records, int elapsedSeconds) {
-            if (records == null) return;
+            if (records == null) {
+                return;
+            }
             for (int index = 0; index < records.Length; index++) {
                 // OPT uses its wire TTL field for EDNS flags/version, not a record lifetime.
                 if (records[index].Type != DnsRecordType.OPT) {
@@ -107,6 +189,20 @@ namespace DnsClientX {
             var node = _insertionOrder.First;
             while (node != null) {
                 var next = node.Next;
+                CacheEntry entry = _cache[node.Value];
+                if (entry.IsExpired(utcNow, timestamp) && entry.IsPastStaleLifetime(utcNow, timestamp)) {
+                    Remove(node);
+                    _expiredEntries++;
+                }
+                node = next;
+            }
+        }
+
+        /// <summary>Gives up entries that are kept only for outages before any that is still valid.</summary>
+        private void TrimStale(DateTimeOffset utcNow, long timestamp) {
+            var node = _insertionOrder.First;
+            while (node != null && _cache.Count > _capacity) {
+                var next = node.Next;
                 if (_cache[node.Value].IsExpired(utcNow, timestamp)) {
                     Remove(node);
                     _expiredEntries++;
@@ -117,7 +213,7 @@ namespace DnsClientX {
 
         /// <summary>Stores a snapshot; authentication verdicts cannot outlive their proofs.</summary>
         public void Set(string key, DnsResponse response, TimeSpan ttl, string? queryName = null,
-            DnsRecordType? queryType = null) {
+            DnsRecordType? queryType = null, TimeSpan staleLifetime = default) {
             if (ttl <= TimeSpan.Zero) return;
             var now = DateTimeOffset.UtcNow;
             long timestamp = Stopwatch.GetTimestamp();
@@ -130,6 +226,10 @@ namespace DnsClientX {
                     expiration = response.DnsSecValidationExpiresUtc.Value;
                 }
                 if (expiration <= now) return;
+                TimeSpan proofRemaining = response.DnsSecValidationExpiresUtc.Value - expiration;
+                if (staleLifetime > proofRemaining) {
+                    staleLifetime = proofRemaining;
+                }
             }
             DnsResponse snapshot = response.Clone();
             if (queryName == null && response.Questions is { Length: > 0 }) {
@@ -141,9 +241,10 @@ namespace DnsClientX {
                 var node = _cache.TryGetValue(key, out var previous)
                     ? previous.Node : _insertionOrder.AddLast(key);
                 _cache[key] = new CacheEntry(snapshot, expiration, timestamp,
-                    expiration - now, node, canonicalName, queryType);
+                    expiration - now, staleLifetime, node, canonicalName, queryType);
                 if (_cache.Count > _capacity) {
                     CleanupExpired(now, timestamp);
+                    TrimStale(now, timestamp);
                     TrimToCapacity();
                 }
             }

@@ -24,6 +24,11 @@
 - JSON queries send the checking-disabled flag and the client subnet.
 - The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
 
+### Response cache
+
+- `ClientX.MaxStaleAge` allows an expired answer when no server can be reached. It is off by default, and such a response has `ResponseSource` set to `StaleCache`.
+- `ClientX.RefreshCacheEarly` looks up answers in frequent use again before they expire. It is off by default.
+
 ### Requests with several names
 
 - A retry repeats only the names that failed and keeps the other answers.
