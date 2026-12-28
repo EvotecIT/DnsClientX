@@ -193,12 +193,14 @@ namespace DnsClientX {
                         compactAnswersOk,
                         dnsSecLimit);
                     try {
-                        return await ResolveIteratively(
+                        DnsResponse material = await ResolveIteratively(
                             NormalizeIterativeName(materialName),
                             materialType,
                             rootServers,
                             materialState,
                             limited.Token).ConfigureAwait(false);
+                        dnsSecLimitReached |= material.ResolutionLimitReached;
+                        return material;
                     } catch (RootWorkLimitException exception) {
                         dnsSecLimitReached = true;
                         return CreateRootLimitFailure(materialName, materialType, exception.Message);

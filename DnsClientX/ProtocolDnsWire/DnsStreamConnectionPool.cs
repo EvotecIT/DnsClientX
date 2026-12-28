@@ -57,11 +57,13 @@ namespace DnsClientX {
             if (timeoutMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutMilliseconds));
 
             var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task? stillRunning = null;
             deadline.CancelAfter(timeoutMilliseconds);
+            var route = new QueryRoute();
+            var secondRoute = new QueryRoute();
+            Task<byte[]>? first = null;
+            Task<byte[]>? second = null;
             try {
-                var route = new QueryRoute();
-                Task<byte[]> first = SendAsync(key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
+                first = SendAsync(key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
                     waitForCanceledQueryDrain, route);
                 // A connection can die without closing, for example after sleep or a network change. When a
                 // reused one has sent nothing for half the timeout, the query is also sent on a new one.
@@ -71,8 +73,7 @@ namespace DnsClientX {
                     || !TryDetachSilentConnection(key, route, out DnsStreamConnection? silent)) {
                     return await first.ConfigureAwait(false);
                 }
-                var secondRoute = new QueryRoute();
-                Task<byte[]> second = SendAsync(key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
+                second = SendAsync(key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
                     waitForCanceledQueryDrain, secondRoute);
                 ObserveFault(first);
                 ObserveFault(second);
@@ -83,15 +84,11 @@ namespace DnsClientX {
                 byte[] response = await winner.ConfigureAwait(false);
                 if (winner == first) {
                     // Other lookups share the new connection, and canceling the copy there could break it. The copy
-                    // runs until its reply or deadline. It counts as one unanswered query until its ID is free again.
-                    stillRunning = second;
-                    if (secondRoute.TryContinueInBackground()) {
-                        TrackAbandonedQuery(WaitForReleaseAsync(second, secondRoute));
-                    }
+                    // runs until its reply or deadline.
                     return response;
                 }
                 deadline.Cancel();
-                // Wait until the canceled copy is counted as an unanswered query.
+                // The canceled copy settles at once.
                 await Task.WhenAny(first).ConfigureAwait(false);
                 if (!silent!.HasReceivedSince(route.Started)) {
                     // The new connection answered and the old one is still silent. Its other queries move over too.
@@ -107,12 +104,13 @@ namespace DnsClientX {
                 throw new TimeoutException(
                     $"The DNS stream query timed out after {timeoutMilliseconds} milliseconds.", exception);
             } finally {
-                if (stillRunning == null) {
-                    deadline.Dispose();
-                } else {
-                    _ = stillRunning.ContinueWith(_ => deadline.Dispose(), CancellationToken.None,
-                        TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                // Every copy counts as part of one unanswered query until all of their IDs are free again.
+                Task released = Task.WhenAll(WaitForReleaseAsync(first, route), WaitForReleaseAsync(second, secondRoute));
+                if (!released.IsCompleted) {
+                    TrackAbandonedQuery(released);
                 }
+                _ = released.ContinueWith(_ => deadline.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
         }
 
@@ -141,11 +139,7 @@ namespace DnsClientX {
                 try {
                     return await connection.QueryAsync(
                             query, timeoutMilliseconds, cancellationToken, deadlineToken, waitForCanceledQueryDrain,
-                            ending => {
-                                if (!route.HoldsAbandonedQuery(ending)) {
-                                    TrackAbandonedQuery(ending);
-                                }
-                            })
+                            ending => route.AbandonedQuery = ending)
                         .ConfigureAwait(false);
                 } catch (DnsStreamConnectionException exception) {
                     connection.Retire(exception);
@@ -169,7 +163,10 @@ namespace DnsClientX {
             }
         }
 
-        private static async Task WaitForReleaseAsync(Task query, QueryRoute route) {
+        private static async Task WaitForReleaseAsync(Task? query, QueryRoute route) {
+            if (query == null) {
+                return;
+            }
             await Task.WhenAny(query).ConfigureAwait(false);
             if (route.AbandonedQuery is Task draining) {
                 await Task.WhenAny(draining).ConfigureAwait(false);
@@ -206,10 +203,8 @@ namespace DnsClientX {
 
         /// <summary>The connection that currently carries a query, and when the query started.</summary>
         private sealed class QueryRoute {
-            private readonly object _gate = new();
             private DnsStreamConnection? _connection;
             private Task? _abandonedQuery;
-            private bool _inBackground;
             internal long Started { get; } = Stopwatch.GetTimestamp();
             internal DnsStreamConnection? Connection {
                 get => Volatile.Read(ref _connection);
@@ -218,27 +213,8 @@ namespace DnsClientX {
 
             /// <summary>Completes when the abandoned query was answered late or its connection was retired.</summary>
             internal Task? AbandonedQuery {
-                get {
-                    lock (_gate) {
-                        return _abandonedQuery;
-                    }
-                }
-            }
-
-            /// <summary>Lets the query finish unattended, unless it was already counted as abandoned.</summary>
-            internal bool TryContinueInBackground() {
-                lock (_gate) {
-                    _inBackground = _abandonedQuery == null;
-                    return _inBackground;
-                }
-            }
-
-            /// <summary>Records the abandoned query. Returns whether the background query already accounts for it.</summary>
-            internal bool HoldsAbandonedQuery(Task ending) {
-                lock (_gate) {
-                    _abandonedQuery = ending;
-                    return _inBackground;
-                }
+                get => Volatile.Read(ref _abandonedQuery);
+                set => Volatile.Write(ref _abandonedQuery, value);
             }
         }
 

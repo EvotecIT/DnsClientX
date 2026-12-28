@@ -88,6 +88,36 @@ public sealed class ConnectionRecoveryTests {
         Assert.Same(slot, await Task.WhenAny(slot!, Task.Delay(timeout * 4)));
     }
 
+    /// <summary>When both copies time out, one slot stays taken until both of their IDs are free.</summary>
+    [Fact]
+    public async Task TwoUnansweredCopiesHoldOneSlot() {
+        const int timeout = 2000;
+        var answerLate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new TcpServer(async (connection, _, stream, token) => {
+            if (connection == 1) {
+                await TcpServer.AnswerAsync(stream, await TcpServer.ReadAsync(stream, token), token);
+                await TcpServer.ReadAsync(stream, token);
+            } else {
+                byte[] copy = await TcpServer.ReadAsync(stream, token);
+                await answerLate.Task;
+                await TcpServer.AnswerAsync(stream, copy, token);
+            }
+            await TcpServer.ReadAsync(stream, token);
+        });
+        using ClientX client = server.CreateClient(timeout);
+        Assert.Equal(DnsResponseCode.NoError, (await Lookup(client, "one.example")).Status);
+        Assert.Equal(DnsQueryErrorCode.Timeout, (await Lookup(client, "silent.example")).ErrorCode);
+        Assert.Equal(2, server.Connections);
+
+        Task? slot = client.TakeAbandonedQuery();
+        Assert.NotNull(slot);
+        Assert.Null(client.TakeAbandonedQuery());
+        answerLate.TrySetResult(true);
+        Task whileOneIsLeft = Task.Delay(timeout / 4);
+        Assert.Same(whileOneIsLeft, await Task.WhenAny(slot!, whileOneIsLeft));
+        Assert.Same(slot, await Task.WhenAny(slot!, Task.Delay(timeout * 4)));
+    }
+
     /// <summary>A server that answers one query per connection loses none of a parallel burst.</summary>
     [Theory]
     [InlineData(false)]
