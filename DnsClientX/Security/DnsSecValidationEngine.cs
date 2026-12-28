@@ -149,7 +149,13 @@ namespace DnsClientX {
                     }
                     // The denial records can belong to an earlier zone in the chain, such as the proof for a wildcard
                     // alias. They do not matter when the target is in a zone that is proven to be unsigned.
-                    DnsSecValidationResult unsigned = await FindUnsignedDelegationAsync(finalName, type, cancellationToken).ConfigureAwait(false);
+                    DnsSecValidationResult unsigned;
+                    try {
+                        unsigned = await FindUnsignedDelegationAsync(finalName, type, cancellationToken).ConfigureAwait(false);
+                    } catch (Exception) when (!cancellationToken.IsCancellationRequested) {
+                        // These lookups can only improve the verdict, so a failed one leaves it as it is.
+                        return denial;
+                    }
                     if (unsigned.Status != DnsSecValidationStatus.Insecure) {
                         return denial;
                     }

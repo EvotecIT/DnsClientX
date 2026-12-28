@@ -78,6 +78,22 @@ public class ResponseFidelityTests {
         await Assert.ThrowsAsync<DnsClientException>(() => DnsWire.DeserializeDnsWireResponse(null, false, reply.ToArray(), query));
     }
 
+    /// <summary>EDNS data may come with an error that leaves out the question, but other records may not.</summary>
+    [Theory]
+    [InlineData(new byte[] { 0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0 }, true)]
+    [InlineData(new byte[] { 0, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1 }, false)]
+    public async Task OnlyEdnsMayAccompanyAnErrorWithoutQuestion(byte[] additional, bool accepted) {
+        var query = new DnsMessage("example.com", DnsRecordType.A, new DnsMessageOptions(TransactionId: 7));
+        var reply = new List<byte> { 0, 7, 0x81, 5, 0, 0, 0, 0, 0, 0, 0, 1 };
+        reply.AddRange(additional);
+        Task<DnsResponse> ParseAsync() => DnsWire.DeserializeDnsWireResponse(null, false, reply.ToArray(), query);
+        if (accepted) {
+            Assert.Equal(DnsResponseCode.Refused, (await ParseAsync()).Status);
+        } else {
+            await Assert.ThrowsAsync<DnsClientException>(ParseAsync);
+        }
+    }
+
     /// <summary>
     /// A signed wildcard alias carries a proof from its own zone. That proof says nothing about the alias target in an
     /// unsigned zone, so the missing record there is unsigned and not forged.
@@ -98,6 +114,33 @@ public class ResponseFidelityTests {
         using var fixture = new DnsSecSignedFixture();
         DnsSecValidationResult result = await fixture.Validate(fixture.WildcardAlias("host.unsigned", DnsResponseCode.NoError), signedTarget: true);
         Assert.True(result.Status is DnsSecValidationStatus.Bogus or DnsSecValidationStatus.Indeterminate, result.Message);
+    }
+
+    /// <summary>A failed lookup for that proof keeps the verdict, and only the caller's cancellation is thrown.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedLookupForTheUnsignedZoneKeepsTheVerdict(bool cancel) {
+        using var fixture = new DnsSecSignedFixture();
+        using var cancellation = new CancellationTokenSource();
+        var engine = new DnsSecValidationEngine((name, type, token) => {
+            if (type != DnsRecordType.DS || !DnsWireNameCodec.Canonical(name).EndsWith("unsigned.", StringComparison.Ordinal)) {
+                return fixture.LookupAsync(name, type, token);
+            }
+            if (cancel) {
+                cancellation.Cancel();
+                token.ThrowIfCancellationRequested();
+            }
+            throw new DnsClientException("The server answered with HTTP status 503.");
+        }, fixture.Now, fixture.AnchorPath);
+        DnsResponse alias = fixture.WildcardAlias("host.unsigned", DnsResponseCode.NoError);
+        Task<DnsSecValidationResult> ValidateAsync() => engine.ValidateAsync(alias, "www.example.com", DnsRecordType.A, cancellation.Token);
+        if (cancel) {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(ValidateAsync);
+        } else {
+            DnsSecValidationResult result = await ValidateAsync();
+            Assert.True(result.Status is DnsSecValidationStatus.Bogus or DnsSecValidationStatus.Indeterminate, result.Message);
+        }
     }
 }
 
