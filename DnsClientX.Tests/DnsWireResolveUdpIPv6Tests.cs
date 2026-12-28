@@ -42,7 +42,6 @@ namespace DnsClientX.Tests {
             int port = GetFreePort();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var udpTask = RunUdpServerAsync(port, cts.Token);
-            using var pool = new DnsUdpClientPool();
 
             var config = new Configuration("::1", DnsRequestFormat.DnsOverUDP) { Port = port };
             DnsResponse dnsResponse = await DnsWireResolveUdp.ResolveWireFormatUdp(
@@ -55,8 +54,7 @@ namespace DnsClientX.Tests {
                 debug: false,
                 config,
                 1,
-                cts.Token,
-                pool);
+                cts.Token);
 
             await udpTask;
             Assert.Equal(DnsResponseCode.NoError, dnsResponse.Status);

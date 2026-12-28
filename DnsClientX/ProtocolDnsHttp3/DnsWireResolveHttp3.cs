@@ -51,6 +51,8 @@ namespace DnsClientX {
                     req, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
                 return await DnsWireResolve.DeserializeDnsWireHttpResponse(
                     res, debug, dnsMessage, name, type, endpointConfiguration, deadline.Token).ConfigureAwait(false);
+            } catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested) {
+                return DnsWireResolve.CreateTimeoutResponse(name, type, endpointConfiguration, ex);
             } catch (HttpRequestException ex) {
                 DnsResponseCode responseCode;
                 if (ex.InnerException is TaskCanceledException || ex.InnerException is TimeoutException) {

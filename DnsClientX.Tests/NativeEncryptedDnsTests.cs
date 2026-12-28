@@ -51,13 +51,8 @@ public sealed class NativeEncryptedDnsTests {
             Task<DnsResponse> stalled = timed.Resolve("stall-timeout.test", DnsRecordType.A,
                 retryOnTransient: false, cancellationToken: deadline.Token);
             await server.WaitForQueryAsync("stall-timeout.test", deadline.Token);
-            if (http3) {
-                // Direct HTTP Resolve preserves HttpClient's deadline exception contract.
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stalled);
-            } else {
-                DnsResponse timeout = await stalled;
-                Assert.Equal(DnsQueryErrorCode.Timeout, timeout.ErrorCode);
-            }
+            DnsResponse timeout = await stalled;
+            Assert.Equal(DnsQueryErrorCode.Timeout, timeout.ErrorCode);
             Assert.False(deadline.IsCancellationRequested);
             int afterTimeout = server.ConnectionCount;
             await Answer("after-timeout.test", timed);

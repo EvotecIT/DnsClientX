@@ -54,7 +54,6 @@ namespace DnsClientX {
                 if (disposing) {
                     StopServiceBrowsingAsync().GetAwaiter().GetResult();
                     if (_dnsSecMaterialCache.IsValueCreated) _dnsSecMaterialCache.Value.Dispose();
-                    _udpClientPool.Dispose();
                     _streamConnectionPool.Dispose();
 #if NET8_0_OR_GREATER
                     _quicConnectionPool.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -112,7 +111,6 @@ namespace DnsClientX {
             try {
                 await StopServiceBrowsingAsync().ConfigureAwait(false);
                 if (_dnsSecMaterialCache.IsValueCreated) _dnsSecMaterialCache.Value.Dispose();
-                _udpClientPool.Dispose();
                 await _streamConnectionPool.DisposeAsync().ConfigureAwait(false);
 #if NET8_0_OR_GREATER
                 await _quicConnectionPool.DisposeAsync().ConfigureAwait(false);
@@ -194,12 +192,15 @@ namespace DnsClientX {
                 _disposalCompletion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _disposed = true;
                 clients = new List<HttpClient>(_managedClients);
+                clients.AddRange(_retiredHttpClients);
                 foreach (HttpClient mappedClient in _clients.Values) {
                     if (!clients.Contains(mappedClient)) clients.Add(mappedClient);
                 }
                 _clients.Clear();
                 _managedClients.Clear();
                 _httpClientUseCounts.Clear();
+                _httpAnswerTimes.Clear();
+                _retiredHttpClients.Clear();
                 _clientTlsPolicies.Clear();
                 mainClient = Client;
                 handlerLocal = handler;

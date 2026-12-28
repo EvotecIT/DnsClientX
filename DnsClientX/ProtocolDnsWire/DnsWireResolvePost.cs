@@ -45,12 +45,16 @@ namespace DnsClientX {
 #if NET5_0_OR_GREATER
             DnsHttpRequestSettings.Configure(request, endpointConfiguration);
 #endif
-            using var deadline = DnsHttpResponseBody.CreateTimeout(
-                TimeSpan.FromMilliseconds(Math.Max(1, endpointConfiguration.TimeOut)), cancellationToken);
-            using HttpResponseMessage postAsync = await client.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
-            return await DnsWireResolve.DeserializeDnsWireHttpResponse(
-                postAsync, debug, query, name, type, endpointConfiguration, deadline.Token).ConfigureAwait(false);
+            try {
+                using var deadline = DnsHttpResponseBody.CreateTimeout(
+                    TimeSpan.FromMilliseconds(Math.Max(1, endpointConfiguration.TimeOut)), cancellationToken);
+                using HttpResponseMessage postAsync = await client.SendAsync(
+                    request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+                return await DnsWireResolve.DeserializeDnsWireHttpResponse(
+                    postAsync, debug, query, name, type, endpointConfiguration, deadline.Token).ConfigureAwait(false);
+            } catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested) {
+                return DnsWireResolve.CreateTimeoutResponse(name, type, endpointConfiguration, ex);
+            }
         }
     }
 }

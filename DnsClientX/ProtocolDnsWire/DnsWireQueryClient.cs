@@ -45,7 +45,7 @@ public static class DnsWireQueryClient {
         IPAddress address = await ResolveServerAsync(server, timeoutMilliseconds, cancellationToken).ConfigureAwait(false);
         byte[] queryBytes = query.SerializeDnsWireFormat();
         byte[] responseBytes;
-        using (var udp = new UdpClient(address.AddressFamily)) {
+        using (var udp = SocketBinding.CreateUdpClient(address.AddressFamily)) {
             responseBytes = await DnsWireResolveUdp.SendQueryOverUdp(
                 udp, queryBytes, address, port, timeoutMilliseconds, cancellationToken,
                 isReply: datagram => DnsWireResolveUdp.IsReplyTo(query, datagram)).ConfigureAwait(false);

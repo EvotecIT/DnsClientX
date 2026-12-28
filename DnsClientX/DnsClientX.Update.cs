@@ -41,6 +41,7 @@ namespace DnsClientX {
                 else {
                     using HttpClientLease lease = AcquireHttpClient(queryConfiguration, certificatePolicy);
                     response = await lease.Client.UpdateJsonFormatPost(zone, name, type, data, ttl, Debug, queryConfiguration, cancellationToken).ConfigureAwait(false);
+                    lease.RecordOutcome(response);
                 }
             } else {
                 EnsureWireUpdateTarget(queryConfiguration);
@@ -77,6 +78,7 @@ namespace DnsClientX {
                 else {
                     using HttpClientLease lease = AcquireHttpClient(queryConfiguration, certificatePolicy);
                     response = await lease.Client.DeleteJsonFormatPost(zone, name, type, Debug, queryConfiguration, cancellationToken).ConfigureAwait(false);
+                    lease.RecordOutcome(response);
                 }
             } else {
                 EnsureWireUpdateTarget(queryConfiguration);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Security;
@@ -15,6 +16,8 @@ namespace DnsClientX {
     /// </summary>
     internal sealed class DnsStreamConnectionPool : IDisposable, IAsyncDisposable {
         private readonly ConcurrentDictionary<PoolKey, DnsStreamConnection> _connections = new();
+        // Connections that take no new queries: silent ones that may still answer, and ones opened for a single query.
+        private readonly ConcurrentDictionary<DnsStreamConnection, byte> _detached = new();
         private readonly ConcurrentDictionary<Task, byte> _abandoned = new();
         private readonly Func<TcpClient, IPAddress, int, int, CancellationToken, Task>? _connectOverride;
         private readonly Func<Stream, byte[], CancellationToken, Task>? _writeOverride;
@@ -53,36 +56,46 @@ namespace DnsClientX {
             }
             if (timeoutMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutMilliseconds));
 
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(timeoutMilliseconds);
+            var route = new QueryRoute();
+            var secondRoute = new QueryRoute();
+            Task<byte[]>? first = null;
+            Task<byte[]>? second = null;
             try {
-                Exception? firstFailure = null;
-                for (int attempt = 0; attempt < 2; attempt++) {
-                    ThrowIfDisposed();
-                    DnsStreamConnection connection = _connections.GetOrAdd(key,
-                        item => new DnsStreamConnection(item, _connectOverride, _writeOverride, TrackAbandonedQuery));
-                    if (Volatile.Read(ref _disposed) != 0) {
-                        if (TryRemoveConnection(key, connection)) connection.Dispose();
-                        ThrowIfDisposed();
-                    }
-                    try {
-                        return await connection.QueryAsync(
-                                query, timeoutMilliseconds, cancellationToken, deadline.Token, waitForCanceledQueryDrain)
-                            .ConfigureAwait(false);
-                    } catch (DnsStreamConnectionException exception) {
-                        connection.Retire(exception);
-                        TryRemoveConnection(key, connection);
-                        if (attempt == 0
-                            && !cancellationToken.IsCancellationRequested
-                            && !deadline.IsCancellationRequested
-                            && IsRetryableConnectionFailure(exception)) {
-                            firstFailure = exception;
-                            continue;
-                        }
-                        throw;
-                    }
+                first = SendAsync(key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
+                    waitForCanceledQueryDrain, route);
+                // A connection can die without closing, for example after sleep or a network change. When a
+                // reused one has sent nothing for half the timeout, the query is also sent on a new one.
+                Task silence = Task.Delay(Math.Max(1, timeoutMilliseconds / 2), deadline.Token);
+                if (await Task.WhenAny(first, silence).ConfigureAwait(false) == first
+                    || deadline.IsCancellationRequested
+                    || !TryDetachSilentConnection(key, route, out DnsStreamConnection? silent)) {
+                    return await first.ConfigureAwait(false);
                 }
-                throw firstFailure ?? new DnsStreamConnectionException("The DNS stream query failed after reconnecting.");
+                second = SendAsync(key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
+                    waitForCanceledQueryDrain, secondRoute);
+                ObserveFault(first);
+                ObserveFault(second);
+                Task<byte[]> winner = await Task.WhenAny(first, second).ConfigureAwait(false);
+                if (winner.Status != TaskStatus.RanToCompletion) {
+                    winner = winner == first ? second : first;
+                }
+                byte[] response = await winner.ConfigureAwait(false);
+                if (winner == first) {
+                    // Other lookups share the new connection, and canceling the copy there could break it. The copy
+                    // runs until its reply or deadline, but is not sent again.
+                    secondRoute.Superseded = true;
+                    return response;
+                }
+                // The first copy is not canceled either: its connection may work again, or it may already be on the
+                // shared one. It only stops trying again.
+                route.Superseded = true;
+                if (!silent!.HasReceivedSince(route.Started)) {
+                    // The new connection answered and the old one is still silent. Its other queries move over too.
+                    silent.Retire(new DnsStreamConnectionException("The DNS stream connection stopped answering."));
+                }
+                return response;
             } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
                 && deadline.IsCancellationRequested) {
                 throw new TimeoutException(
@@ -91,11 +104,131 @@ namespace DnsClientX {
                 && deadline.IsCancellationRequested) {
                 throw new TimeoutException(
                     $"The DNS stream query timed out after {timeoutMilliseconds} milliseconds.", exception);
+            } finally {
+                // Every copy counts as part of one unanswered query until all of their IDs are free again.
+                Task released = Task.WhenAll(WaitForReleaseAsync(first, route), WaitForReleaseAsync(second, secondRoute));
+                if (!released.IsCompleted) {
+                    TrackAbandonedQuery(released);
+                }
+                _ = released.ContinueWith(_ => deadline.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+        }
+
+        /// <summary>Sends one query, and sends it again when its connection closes before the reply arrives.</summary>
+        private async Task<byte[]> SendAsync(PoolKey key, byte[] query, int timeoutMilliseconds,
+            CancellationToken cancellationToken, CancellationToken deadlineToken, bool waitForCanceledQueryDrain, QueryRoute route) {
+            const int maximumAttempts = 3;
+            bool useDedicated = false;
+            for (int attempt = 1; ; attempt++) {
+                ThrowIfDisposed();
+                bool dedicated = useDedicated;
+                DnsStreamConnection connection;
+                if (dedicated) {
+                    connection = new DnsStreamConnection(key, _connectOverride, _writeOverride);
+                    Detach(connection);
+                } else {
+                    connection = _connections.GetOrAdd(key,
+                        item => new DnsStreamConnection(item, _connectOverride, _writeOverride));
+                }
+                if (Volatile.Read(ref _disposed) != 0) {
+                    TryRemoveConnection(key, connection);
+                    connection.Dispose();
+                    ThrowIfDisposed();
+                }
+                route.Connection = connection;
+                try {
+                    return await connection.QueryAsync(
+                            query, timeoutMilliseconds, cancellationToken, deadlineToken, waitForCanceledQueryDrain,
+                            ending => route.AbandonedQuery = ending)
+                        .ConfigureAwait(false);
+                } catch (DnsStreamConnectionException exception) {
+                    connection.Retire(exception);
+                    TryRemoveConnection(key, connection);
+                    if (dedicated
+                        || route.Superseded
+                        || attempt == maximumAttempts
+                        || (attempt == maximumAttempts - 1 && !connection.WasConnected)
+                        || deadlineToken.IsCancellationRequested
+                        || !IsRetryableConnectionFailure(exception)) {
+                        throw;
+                    }
+                    // Some servers close after one reply and drop every other query on the connection. Sharing the
+                    // next connection would lose queries again. A fixed local port allows only one connection.
+                    useDedicated = key.LocalPort == 0
+                        && (connection.HasReceivedSince(route.Started) || attempt == maximumAttempts - 1);
+                } finally {
+                    if (dedicated) {
+                        connection.CloseWhenIdle();
+                    }
+                }
+            }
+        }
+
+        private static async Task WaitForReleaseAsync(Task? query, QueryRoute route) {
+            if (query == null) {
+                return;
+            }
+            await Task.WhenAny(query).ConfigureAwait(false);
+            if (route.AbandonedQuery is Task draining) {
+                await Task.WhenAny(draining).ConfigureAwait(false);
+            }
+        }
+
+        private bool TryDetachSilentConnection(PoolKey key, QueryRoute route, out DnsStreamConnection? connection) {
+            connection = route.Connection;
+            // A fixed local port allows only one connection.
+            if (key.LocalPort != 0 || connection == null || !connection.WasConnectedBefore(route.Started)
+                || connection.HasReceivedSince(route.Started)) {
+                return false;
+            }
+            // Queries already sent on it can still be answered. Another query may have detached it first.
+            if (TryRemoveConnection(key, connection)) {
+                Detach(connection);
+                connection.CloseWhenIdle();
+            }
+            return true;
+        }
+
+        private void Detach(DnsStreamConnection connection) {
+            _detached[connection] = 0;
+            _ = connection.Closed.ContinueWith(_ => _detached.TryRemove(connection, out byte _), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            if (Volatile.Read(ref _disposed) != 0) {
+                connection.Dispose();
+            }
+        }
+
+        private static void ObserveFault(Task task) =>
+            _ = task.ContinueWith(item => _ = item.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+        /// <summary>The connection that currently carries a query, and when the query started.</summary>
+        private sealed class QueryRoute {
+            private DnsStreamConnection? _connection;
+            private Task? _abandonedQuery;
+            private int _superseded;
+            internal long Started { get; } = Stopwatch.GetTimestamp();
+            internal DnsStreamConnection? Connection {
+                get => Volatile.Read(ref _connection);
+                set => Volatile.Write(ref _connection, value);
+            }
+
+            /// <summary>Whether another copy was answered, so this one must not be sent again.</summary>
+            internal bool Superseded {
+                get => Volatile.Read(ref _superseded) != 0;
+                set => Volatile.Write(ref _superseded, value ? 1 : 0);
+            }
+
+            /// <summary>Completes when the abandoned query was answered late or its connection was retired.</summary>
+            internal Task? AbandonedQuery {
+                get => Volatile.Read(ref _abandonedQuery);
+                set => Volatile.Write(ref _abandonedQuery, value);
             }
         }
 
         /// <summary>
-        /// Hands out one query that its caller abandoned, as a task that completes when it is answered late or its
+        /// Hands out one query that was abandoned outside the scope of a running lookup, as a task that completes when it is answered late or its
         /// connection is retired. Each query is handed out once.
         /// </summary>
         internal Task? TakeAbandonedQuery() {
@@ -106,6 +239,9 @@ namespace DnsClientX {
         }
 
         private void TrackAbandonedQuery(Task ending) {
+            if (AbandonedQueryScope.TryAdd(ending)) {
+                return;
+            }
             _abandoned[ending] = 0;
             _ = ending.ContinueWith(task => _abandoned.TryRemove(task, out _), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -132,6 +268,10 @@ namespace DnsClientX {
                 connection.Dispose();
             }
             _connections.Clear();
+            foreach (DnsStreamConnection connection in _detached.Keys) {
+                connection.Dispose();
+            }
+            _detached.Clear();
         }
 
         public ValueTask DisposeAsync() {
@@ -197,7 +337,6 @@ namespace DnsClientX {
 
         private sealed class DnsStreamConnection : IDisposable {
             private const int CanceledQueryDrainMilliseconds = 250;
-            private readonly Action<Task> _onAbandoned;
             private readonly PoolKey _key;
             private readonly ConcurrentDictionary<ushort, PendingQuery> _pending = new();
             private readonly object _reservationGate = new();
@@ -214,19 +353,47 @@ namespace DnsClientX {
             private int _faulted;
             private int _retired;
             private int _disposed;
+            private int _closeWhenIdle;
+            private long _connectedAt;
+            private long _lastReceivedAt;
+            private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             internal DnsStreamConnection(PoolKey key,
                 Func<TcpClient, IPAddress, int, int, CancellationToken, Task>? connectOverride,
-                Func<Stream, byte[], CancellationToken, Task>? writeOverride, Action<Task> onAbandoned) {
-                _onAbandoned = onAbandoned;
+                Func<Stream, byte[], CancellationToken, Task>? writeOverride) {
                 _key = key;
                 _capacity = new SemaphoreSlim(key.MaxInFlight, key.MaxInFlight);
                 _connectOverride = connectOverride;
                 _writeOverride = writeOverride;
             }
 
+            /// <summary>Completes when the connection has failed or was closed.</summary>
+            internal Task Closed => _closed.Task;
+
+            internal bool WasConnected => Volatile.Read(ref _connectedAt) != 0;
+
+            internal bool WasConnectedBefore(long timestamp) {
+                long connectedAt = Volatile.Read(ref _connectedAt);
+                return connectedAt != 0 && connectedAt < timestamp;
+            }
+
+            internal bool HasReceivedSince(long timestamp) => Volatile.Read(ref _lastReceivedAt) >= timestamp;
+
+            /// <summary>Closes the connection as soon as no query waits on it.</summary>
+            internal void CloseWhenIdle() {
+                Volatile.Write(ref _closeWhenIdle, 1);
+                CloseIfIdle();
+            }
+
+            private void CloseIfIdle() {
+                if (Volatile.Read(ref _closeWhenIdle) != 0 && _pending.IsEmpty) {
+                    Fault(new DnsStreamConnectionException("The DNS stream connection was replaced."));
+                }
+            }
+
             internal async Task<byte[]> QueryAsync(byte[] query, int timeoutMilliseconds,
-                CancellationToken cancellationToken, CancellationToken deadlineToken, bool waitForCanceledQueryDrain) {
+                CancellationToken cancellationToken, CancellationToken deadlineToken, bool waitForCanceledQueryDrain,
+                Action<Task> onAbandoned) {
                 ThrowIfUnavailable();
                 await _capacity.WaitAsync(deadlineToken).ConfigureAwait(false);
                 bool capacityOwnedByPendingQuery = false;
@@ -246,6 +413,7 @@ namespace DnsClientX {
                                 "Writing the framed DNS query was canceled after the stream write began."));
                         } else if (TryRemovePending(transactionId, pending)) {
                             pending.ReleaseReservation();
+                            CloseIfIdle();
                         }
                         throw;
                     } catch (Exception exception) {
@@ -272,7 +440,7 @@ namespace DnsClientX {
                     // quarantine or a waiter for this ID retires the stream immediately.
                     pending.Completion.TrySetCanceled();
                     pending.ReleaseCapacity();
-                    _onAbandoned(RetireUndrainedQueryAsync(transactionId, pending, timeoutMilliseconds));
+                    onAbandoned(RetireUndrainedQueryAsync(transactionId, pending, timeoutMilliseconds));
                     // Waiting after the query's own timeout would double it.
                     if (waitForCanceledQueryDrain && cancellationToken.IsCancellationRequested) {
                         // The reservation outlives this wait, so a caller that cancels is not held for a silent server.
@@ -374,6 +542,7 @@ namespace DnsClientX {
                             _stream = stream;
                             _lifetime = lifetime;
                             Volatile.Write(ref _faulted, 0);
+                            Volatile.Write(ref _connectedAt, Stopwatch.GetTimestamp());
                             CancellationToken lifetimeToken = lifetime.Token;
                             _readerTask = Task.Run(() => ReadLoopAsync(stream, lifetimeToken));
                         }
@@ -429,10 +598,12 @@ namespace DnsClientX {
                         var response = new byte[messageLength];
                         await DnsWire.ReadExactAsync(stream, response, 0, response.Length, cancellationToken)
                             .ConfigureAwait(false);
+                        Volatile.Write(ref _lastReceivedAt, Stopwatch.GetTimestamp());
                         ushort transactionId = (ushort)((response[0] << 8) | response[1]);
                         if (_pending.TryRemove(transactionId, out PendingQuery? pending)) {
                             pending.Completion.TrySetResult(response);
                             pending.ReleaseReservation();
+                            CloseIfIdle();
                         }
                         // An unmatched response can be a late response for a canceled/timed-out query.
                         // It is consumed but cannot complete another transaction.
@@ -457,6 +628,7 @@ namespace DnsClientX {
                         pending.ReleaseReservation();
                     }
                 }
+                _closed.TrySetResult(true);
             }
 
             private void CloseTransport() {
@@ -501,6 +673,7 @@ namespace DnsClientX {
                         pending.ReleaseReservation();
                     }
                 }
+                _closed.TrySetResult(true);
                 // Queries may still be unwinding and releasing these semaphores. Their managed
                 // wait handles are never allocated unless requested, so leave final reclamation to GC.
             }
