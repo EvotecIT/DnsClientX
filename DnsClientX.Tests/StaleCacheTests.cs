@@ -164,6 +164,7 @@ public class StaleCacheTests {
         cache.Set("long", Validated(hour), TimeSpan.FromMilliseconds(50), staleLifetime: hour);
         await Task.Delay(100);
 
+        Assert.Equal(0, cache.GetStatistics().EntryCount);
         Assert.False(cache.TryGetStale("short", hour, lookupFailed: true, out _));
         Assert.False(cache.TryGetStale("long", hour, lookupFailed: false, out _));
         Assert.False(cache.TryGetStale("long", TimeSpan.FromMilliseconds(1), lookupFailed: true, out _));
@@ -183,12 +184,14 @@ public class StaleCacheTests {
 
     /// <summary>An HTTPS lookup that cannot connect also gives the expired answer.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExpiredAnswerIsUsedWhenHttpsCannotConnect(bool retry) {
+    [InlineData(false, DnsRequestFormat.DnsOverHttps)]
+    [InlineData(true, DnsRequestFormat.DnsOverHttps)]
+    [InlineData(false, DnsRequestFormat.DnsOverHttpsPOST)]
+    [InlineData(true, DnsRequestFormat.DnsOverHttpsWirePost)]
+    public async Task ExpiredAnswerIsUsedWhenHttpsCannotConnect(bool retry, DnsRequestFormat format) {
         using var handler = new FailingAfterFirstHandler();
         using var http = new HttpClient(handler) { BaseAddress = new Uri("https://resolver.example/dns-query") };
-        using var client = new ClientX(new Configuration("https://resolver.example/dns-query", DnsRequestFormat.DnsOverHttps),
+        using var client = new ClientX(new Configuration("https://resolver.example/dns-query", format),
             enableCache: true) { MaxStaleAge = TimeSpan.FromHours(1) };
         InjectClient(client, http);
         string name = NewName();
@@ -205,15 +208,20 @@ public class StaleCacheTests {
     private sealed class FailingAfterFirstHandler : HttpMessageHandler {
         internal int Requests { get; private set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             if (++Requests > 1) throw new HttpRequestException("Connection refused.", new SocketException((int)SocketError.ConnectionRefused));
-            string encoded = request.RequestUri!.Query.Substring(5).Replace('-', '+').Replace('_', '/');
-            byte[] query = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
+            byte[] query;
+            if (request.Content != null) {
+                query = await request.Content.ReadAsByteArrayAsync();
+            } else {
+                string encoded = request.RequestUri!.Query.Substring(5).Replace('-', '+').Replace('_', '/');
+                query = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
+            }
             byte[] reply = TestUtilities.CreateResponseFromQuery(query);
             reply[7] = 1;
             var content = new ByteArrayContent(reply.Concat(new byte[] { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 192, 0, 2, 1 }).ToArray());
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/dns-message");
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         }
     }
 

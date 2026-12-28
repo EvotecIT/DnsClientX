@@ -257,12 +257,14 @@ namespace DnsClientX {
                     }
                     DnsResponse result = shared.Clone();
                     OfferStale(result, cacheKey);
-                    if (!ownsFlight) result.ResponseSource = DnsResponseSource.CoalescedNetwork;
+                    if (!ownsFlight && result.ResponseSource == DnsResponseSource.Network) {
+                        result.ResponseSource = DnsResponseSource.CoalescedNetwork;
+                    }
                     FinalizeAuditEntry(auditEntry, result, stopwatch,
                         result.Status != DnsResponseCode.NoError || !string.IsNullOrEmpty(result.Error)
                             ? new DnsClientException(result.Error ?? "DNS query failed", result)
                             : null,
-                        servedFromCache: result.ResponseSource == DnsResponseSource.Cache);
+                        servedFromCache: result.ServedFromCache);
                     return result;
                 }
 

@@ -56,61 +56,67 @@ namespace DnsClientX {
             } catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested) {
                 return CreateTimeoutResponse(name, type, endpointConfiguration, ex);
             } catch (HttpRequestException ex) {
-                // If the request fails, inspect details to determine the most appropriate DNS response code
-                DnsResponseCode responseCode;
-                if (ex.InnerException is TaskCanceledException || ex.InnerException is TimeoutException) {
-                    // Timeouts are treated as server failures
-                    responseCode = DnsResponseCode.ServerFailure;
-                } else if (ex.InnerException is WebException webEx) {
-                    switch (webEx.Status) {
-                        case WebExceptionStatus.Timeout:
-                            responseCode = DnsResponseCode.ServerFailure;
-                            break;
-                        case WebExceptionStatus.ConnectFailure:
-                            responseCode = DnsResponseCode.Refused;
-                            break;
-                        case WebExceptionStatus.NameResolutionFailure:
-                            responseCode = DnsResponseCode.ServerFailure;
-                            break;
-                        case WebExceptionStatus.TrustFailure:
-                        case WebExceptionStatus.SecureChannelFailure:
-                            responseCode = DnsResponseCode.Refused;
-                            break;
-                        default:
-                            responseCode = DnsResponseCode.ServerFailure;
-                            break;
-                    }
-                } else {
-                    var error = (ex.InnerException?.Message ?? string.Empty).ToLowerInvariant();
-                    if (error.IndexOf("ssl", StringComparison.Ordinal) >= 0 ||
-                        error.IndexOf("certificate", StringComparison.Ordinal) >= 0 ||
-                        error.IndexOf("handshake", StringComparison.Ordinal) >= 0) {
-                        responseCode = DnsResponseCode.Refused;
-                    } else if (error.IndexOf("timeout", StringComparison.Ordinal) >= 0) {
-                        responseCode = DnsResponseCode.ServerFailure;
-                    } else {
-                        responseCode = DnsResponseCode.ServerFailure;
-                    }
-                }
-
-                DnsResponse response = new DnsResponse();
-                response.Questions = [
-                    new DnsQuestion() {
-                        Name = name,
-                        RequestFormat = DnsRequestFormat.DnsOverHttps,
-                        HostName = client.BaseAddress?.Host ?? string.Empty,
-                        Port = client.BaseAddress?.Port ?? 0,
-                        Type = type,
-                        OriginalName = name
-                    }
-                ];
-                response.Status = responseCode;
-                response.ErrorCode = DnsQueryDiagnostics.ClassifyFailure(ex);
-                response.Exception = ex;
-                response.AddServerDetails(endpointConfiguration);
-                response.Error = $"Failed to query type {type} of \"{name}\" => {ex.Message + " " + ex.InnerException?.Message}";
-                return response;
+                return CreateNetworkFailureResponse(client, name, type, endpointConfiguration, ex);
             }
+        }
+
+        /// <summary>Reports an HTTP request that got no response as a failed DNS response.</summary>
+        internal static DnsResponse CreateNetworkFailureResponse(HttpClient client, string name, DnsRecordType type,
+            Configuration endpointConfiguration, HttpRequestException ex) {
+            // If the request fails, inspect details to determine the most appropriate DNS response code
+            DnsResponseCode responseCode;
+            if (ex.InnerException is TaskCanceledException || ex.InnerException is TimeoutException) {
+                // Timeouts are treated as server failures
+                responseCode = DnsResponseCode.ServerFailure;
+            } else if (ex.InnerException is WebException webEx) {
+                switch (webEx.Status) {
+                    case WebExceptionStatus.Timeout:
+                        responseCode = DnsResponseCode.ServerFailure;
+                        break;
+                    case WebExceptionStatus.ConnectFailure:
+                        responseCode = DnsResponseCode.Refused;
+                        break;
+                    case WebExceptionStatus.NameResolutionFailure:
+                        responseCode = DnsResponseCode.ServerFailure;
+                        break;
+                    case WebExceptionStatus.TrustFailure:
+                    case WebExceptionStatus.SecureChannelFailure:
+                        responseCode = DnsResponseCode.Refused;
+                        break;
+                    default:
+                        responseCode = DnsResponseCode.ServerFailure;
+                        break;
+                }
+            } else {
+                var error = (ex.InnerException?.Message ?? string.Empty).ToLowerInvariant();
+                if (error.IndexOf("ssl", StringComparison.Ordinal) >= 0 ||
+                    error.IndexOf("certificate", StringComparison.Ordinal) >= 0 ||
+                    error.IndexOf("handshake", StringComparison.Ordinal) >= 0) {
+                    responseCode = DnsResponseCode.Refused;
+                } else if (error.IndexOf("timeout", StringComparison.Ordinal) >= 0) {
+                    responseCode = DnsResponseCode.ServerFailure;
+                } else {
+                    responseCode = DnsResponseCode.ServerFailure;
+                }
+            }
+
+            DnsResponse response = new DnsResponse();
+            response.Questions = [
+                new DnsQuestion() {
+                    Name = name,
+                    RequestFormat = endpointConfiguration.RequestFormat,
+                    HostName = client.BaseAddress?.Host ?? string.Empty,
+                    Port = client.BaseAddress?.Port ?? 0,
+                    Type = type,
+                    OriginalName = name
+                }
+            ];
+            response.Status = responseCode;
+            response.ErrorCode = DnsQueryDiagnostics.ClassifyFailure(ex);
+            response.Exception = ex;
+            response.AddServerDetails(endpointConfiguration);
+            response.Error = $"Failed to query type {type} of \"{name}\" => {ex.Message + " " + ex.InnerException?.Message}";
+            return response;
         }
 
         /// <summary>

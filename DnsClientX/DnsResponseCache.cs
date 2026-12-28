@@ -285,8 +285,16 @@ namespace DnsClientX {
 
         internal DnsResponseCacheStatistics GetStatistics() {
             lock (_gate) {
-                CleanupExpired(DateTimeOffset.UtcNow, Stopwatch.GetTimestamp());
-                return new DnsResponseCacheStatistics(_capacity, _cache.Count, _hits, _misses,
+                DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+                long timestamp = Stopwatch.GetTimestamp();
+                CleanupExpired(utcNow, timestamp);
+                int unexpired = 0;
+                foreach (CacheEntry entry in _cache.Values) {
+                    if (!entry.IsExpired(utcNow, timestamp)) {
+                        unexpired++;
+                    }
+                }
+                return new DnsResponseCacheStatistics(_capacity, unexpired, _hits, _misses,
                     _evictions, _expiredEntries);
             }
         }
