@@ -443,7 +443,7 @@ namespace DnsClientX.Tests {
 
         private static (string Name, DnsRecordType Type) ReadQuestion(byte[] message) {
             int offset = 12;
-            string name = ReadName(message, ref offset);
+            string name = ReadName(message, ref offset).ToLowerInvariant();
             DnsRecordType type = (DnsRecordType)((message[offset] << 8) | message[offset + 1]);
             return (name, type);
         }

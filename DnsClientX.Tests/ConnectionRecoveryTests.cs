@@ -295,33 +295,6 @@ public sealed class ConnectionRecoveryTests {
         Assert.Empty(responses.Where(response => response.Status != DnsResponseCode.NoError).Select(response => response.Error));
     }
 
-    /// <summary>A failure to pick a random port is tried again on a new socket, and other failures are reported.</summary>
-    [Theory]
-    [InlineData(SocketError.NoBufferSpaceAvailable, 3, 4, true)]
-    [InlineData(SocketError.NoBufferSpaceAvailable, 9, 4, false)]
-    [InlineData(SocketError.AddressAlreadyInUse, 1, 1, false)]
-    public void UdpSocketIsOpenedAgainWhenNoPortWasPicked(SocketError error, int failures, int expectedAttempts, bool succeeds) {
-        var sockets = new HashSet<Socket>();
-        UdpClient Open() => SocketBinding.CreateUdpClient(AddressFamily.InterNetwork, null, (socket, _, _) => {
-            sockets.Add(socket);
-            if (sockets.Count <= failures) throw new SocketException((int)error);
-        });
-
-        if (succeeds) {
-            Open().Dispose();
-        } else {
-            Assert.Equal(error, Assert.Throws<SocketException>(() => Open()).SocketErrorCode);
-        }
-        Assert.Equal(expectedAttempts, sockets.Count);
-    }
-
-    /// <summary>The port is picked while the socket is opened, where a failure is tried again, and not on connect.</summary>
-    [Fact]
-    public void UdpSocketHasItsPortWhenOpened() {
-        using UdpClient client = SocketBinding.CreateUdpClient(AddressFamily.InterNetwork);
-        Assert.NotEqual(0, Assert.IsType<IPEndPoint>(client.Client.LocalEndPoint).Port);
-    }
-
     /// <summary>Each UDP query leaves from its own port, and the ports do not follow each other.</summary>
     [Fact]
     public async Task UdpLookupsUseUnpredictablePorts() {

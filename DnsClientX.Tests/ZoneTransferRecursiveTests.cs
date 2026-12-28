@@ -149,11 +149,11 @@ namespace DnsClientX.Tests {
         private static byte[] BuildDiscoveryResponse(byte[] query, params (string Authority, string? GlueAddress)[] authorities) {
             (ushort id, string questionName, DnsRecordType questionType) = ParseQuestion(query);
             if (questionType == DnsRecordType.NS) {
-                Assert.Equal("example.com", questionName);
+                Assert.Equal("example.com", questionName, ignoreCase: true);
                 return BuildNsResponse(id, questionName, authorities);
             }
 
-            Assert.Contains(authorities, authority => authority.Authority == questionName);
+            Assert.Contains(authorities, authority => authority.Authority.Equals(questionName, StringComparison.OrdinalIgnoreCase));
             Assert.True(questionType is DnsRecordType.A or DnsRecordType.AAAA);
             // Glue supplies the transfer addresses. Address lookups still receive a
             // correlated NODATA reply instead of depending on a closed UDP socket.

@@ -138,6 +138,6 @@ public class ResolveAsyncEnumerableLifetimeTests {
     }
     private static string QueryName(byte[] query) {
         var reader = new DnsWireReader(query, 12, query.Length);
-        return DnsWireNameCodec.TrimTrailingRootDot(reader.ReadName());
+        return DnsWireNameCodec.TrimTrailingRootDot(reader.ReadName()).ToLowerInvariant();
     }
 }

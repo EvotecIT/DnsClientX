@@ -201,7 +201,7 @@ namespace DnsClientX.Tests {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             Task serverTask = RunUdpServerAsync(port, buffer => {
                 (ushort id, string questionName, DnsRecordType questionType) = ParseQuestion(buffer);
-                Assert.Equal("example.com", questionName);
+                Assert.Equal("example.com", questionName, ignoreCase: true);
                 Assert.Equal(DnsRecordType.A, questionType);
                 return BuildAResponse(id, questionName, "203.0.113.10");
             }, cts.Token);

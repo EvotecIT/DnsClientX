@@ -94,7 +94,7 @@ public class EdnsCompactAnswersTests {
         protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(
             System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken) {
             byte[] bytes = await TestUtilities.ReadDnsQueryAsync(request);
-            Flags = (uint)((bytes[bytes.Length - 4] << 8) | bytes[bytes.Length - 3]);
+            Flags = TestUtilities.ReadOptFlags(bytes);
             CheckingDisabled = (bytes[3] & 0x10) != 0;
             Path = request.RequestUri!.AbsolutePath;
             return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) {
