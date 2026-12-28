@@ -476,8 +476,8 @@ namespace DnsClientX {
                     string[] result = resolvedAddresses
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToArray();
-                    if (result.Length > 0 || !lookupLimited) {
-                        // A lookup nested less deeply may still find what this one had to leave out.
+                    if (!lookupLimited) {
+                        // Otherwise a lookup nested less deeply may still find the addresses this one had to leave out.
                         state.NameServerAddressCache[nameServer] = result;
                     }
                     limited |= lookupLimited;
