@@ -1,0 +1,101 @@
+using System;
+using System.Linq;
+using System.Net;
+using Xunit;
+
+namespace DnsClientX.Tests;
+
+/// <summary>Covers encrypted resolvers that a network advertises through DHCP.</summary>
+public class DnsNetworkResolverTests {
+    private const string Dot = "0001 0004 03 646F74";
+    private const string DohAndDot = "0001 0007 02 6832 03 646F74 0003 0002 20FB 0007 0010 2F646E732D71756572797B3F646E737D";
+
+    /// <summary>One DHCPv4 option can hold several resolvers, and lower priorities come first.</summary>
+    [Fact]
+    public void DhcpV4OptionHoldsSeveralResolvers() {
+        byte[] option = V4(2, "0A000001 0A000002", DohAndDot).Concat(V4(1, "0A000003", Dot)).Concat(NameOnly(3)).ToArray();
+
+        DnsNetworkResolver[] resolvers = DnsNetworkResolver.ParseDhcpV4(option);
+
+        Assert.Equal(new[] { 1, 2, 3 }, resolvers.Select(resolver => resolver.Priority));
+        Assert.All(resolvers, resolver => Assert.Equal("dns.example", resolver.Name.TrimEnd('.')));
+        Assert.Equal(new[] { "10.0.0.1", "10.0.0.2" }, resolvers[1].Addresses.Select(address => address.ToString()));
+        Assert.Equal(new[] { ("h2", 8443), ("dot", 8443) }, resolvers[1].Bindings.Select(binding => (binding.Alpn, binding.Port)));
+        Assert.Empty(resolvers[2].Addresses);
+        Assert.Throws<InvalidOperationException>(() => resolvers[2].CreateConfiguration());
+    }
+
+    /// <summary>A DHCPv6 option holds one resolver and uses longer length fields.</summary>
+    [Fact]
+    public void DhcpV6OptionHoldsOneResolver() {
+        DnsNetworkResolver? resolver = DnsNetworkResolver.ParseDhcpV6(Hex("0001 000D" + Name + "0010 20010DB8000000000000000000000001" + Dot));
+
+        Assert.NotNull(resolver);
+        Assert.Equal("2001:db8::1", Assert.Single(resolver!.Addresses).ToString());
+        Assert.Equal(853, Assert.Single(resolver.Bindings).Port);
+    }
+
+    /// <summary>An invalid resolver is left out, and the ones after it are kept.</summary>
+    [Theory]
+    [InlineData("7F000001", Dot)]
+    [InlineData("E0000001", Dot)]
+    [InlineData("", Dot)]
+    [InlineData("0A0000", Dot)]
+    [InlineData("0A000001", "0001 0004 03 646F74 0004 0004 0A000001")]
+    [InlineData("0A000001", "0001 0009 03 646F74")]
+    [InlineData("0A000001", "0003 0002 0355 0001 0004 03 646F74")]
+    public void InvalidResolverIsLeftOut(string addresses, string parameters) {
+        byte[] option = V4(1, addresses, parameters).Concat(V4(2, "0A000009", Dot)).Concat(new byte[] { 1, 0, 9 }).ToArray();
+
+        Assert.Equal(2, Assert.Single(DnsNetworkResolver.ParseDhcpV4(option)).Priority);
+    }
+
+    /// <summary>The name must fill its field exactly, without compression, and data can end at any point.</summary>
+    [Fact]
+    public void BrokenDataNeverThrows() {
+        Assert.Empty(DnsNetworkResolver.ParseDhcpV4(Hex("0005 0001 02 C000")));
+        Assert.Empty(DnsNetworkResolver.ParseDhcpV4(Hex("0004 0001 01 00")));
+        Assert.Null(DnsNetworkResolver.ParseDhcpV6(Hex("0001 0010" + Name + "000000")));
+        byte[] valid = V4(1, "0A000001", DohAndDot);
+        for (int length = 0; length < valid.Length; length++) {
+            Assert.Empty(DnsNetworkResolver.ParseDhcpV4(valid.Take(length).ToArray()));
+            DnsNetworkResolver.ParseDhcpV6(valid.Skip(2).Take(length).ToArray());
+        }
+    }
+
+    /// <summary>The connection goes to the advertised address and needs a certificate for the advertised name.</summary>
+    [Fact]
+    public void ConfigurationKeepsTheNameForTheCertificate() {
+        DnsNetworkResolver resolver = Assert.Single(DnsNetworkResolver.ParseDhcpV4(V4(1, "0A000001 0A000002", DohAndDot)));
+        DnsServiceBinding dot = resolver.Bindings.Single(binding => binding.Alpn == "dot");
+        DnsServiceBinding doh = resolver.Bindings.Single(binding => binding.Alpn == "h2");
+
+        Configuration configuration = resolver.CreateConfiguration(dot, resolver.Addresses[1]);
+        Assert.Equal((DnsRequestFormat.DnsOverTLS, "10.0.0.2", 8443, "dns.example"),
+            (configuration.RequestFormat, configuration.Hostname, configuration.Port, configuration.TlsServerName));
+#if NET
+        configuration = resolver.CreateConfiguration();
+        Assert.Equal((DnsRequestFormat.DnsOverHttps, "https://dns.example:8443/dns-query", "10.0.0.1"),
+            (configuration.RequestFormat, configuration.BaseUri!.AbsoluteUri, configuration.ConnectionAddress!.ToString()));
+#else
+        Assert.Throws<NotSupportedException>(() => resolver.CreateConfiguration(doh));
+        Assert.Equal(DnsRequestFormat.DnsOverTLS, resolver.CreateConfiguration().RequestFormat);
+#endif
+        Assert.Throws<ArgumentException>(() => resolver.CreateConfiguration(doh, IPAddress.Parse("192.0.2.1")));
+    }
+
+    private const string Name = "03646E73 076578616D706C65 00";
+
+    private static byte[] V4(byte priority, string addresses, string parameters) {
+        byte[] address = Hex(addresses);
+        return Instance(new byte[] { 0, priority, 13 }.Concat(Hex(Name)).Concat(new[] { (byte)address.Length }).Concat(address).Concat(Hex(parameters)).ToArray());
+    }
+
+    private static byte[] NameOnly(byte priority) => Instance(new byte[] { 0, priority, 13 }.Concat(Hex(Name)).ToArray());
+    private static byte[] Instance(byte[] data) => new byte[] { 0, (byte)data.Length }.Concat(data).ToArray();
+
+    private static byte[] Hex(string text) {
+        text = text.Replace(" ", string.Empty);
+        return Enumerable.Range(0, text.Length / 2).Select(index => Convert.ToByte(text.Substring(index * 2, 2), 16)).ToArray();
+    }
+}

@@ -24,6 +24,10 @@
 - JSON queries send the checking-disabled flag and the client subnet.
 - The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
 
+### Encrypted resolvers of the network
+
+- `DnsNetworkResolver` reads encrypted resolvers that a network advertises through DHCP (DNR, RFC 9463) and creates a configuration that checks their certificate name. It asks the DHCP client on Windows and accepts the option data on other systems.
+
 ### Requests with several names
 
 - A retry repeats only the names that failed and keeps the other answers.

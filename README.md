@@ -322,6 +322,7 @@ PowerShell warnings include the DNS status and available diagnostics for non-suc
 - [x] Supports DNS Service Discovery (DNS-SD)
 - [x] Streams continuous mDNS service additions, changes, goodbyes, and expirations
 - [x] Discovers designated encrypted resolvers with SVCB and verifies their original resolver IP identity
+- [x] Reads encrypted resolvers that a network advertises through DHCP (DNR)
 - [x] Sends atomic RFC 2136 UPDATE batches with name and RRset prerequisites
 - [x] Authenticates multi-message AXFR and IXFR transfers with TSIG
 - [x] Accepts explicit DNSSEC trust anchors for private zones
@@ -1367,6 +1368,18 @@ Verified discovery requires both a trusted certificate chain and an exact SAN IP
 DoH path templates use the dependency-free `DnsDohUriTemplate` parser. It supports all current RFC 6570 operators, variable lists, and scalar prefix/explode modifiers. GET fills only `dns` with unpadded Base64url; POST fills no template variables and sends the message in its body. Unknown variables remain undefined. Malformed templates and paths that replace the origin or introduce fragments are rejected. `Configuration.DohUriTemplate` accepts an absolute HTTPS template for explicitly configured wire-format DoH endpoints.
 
 Custom application TLS roots use `DnsDesignatedResolverDiscoveryOptions.TrustAnchors` and are retained by the returned encrypted configuration. `Configuration.TlsTrustAnchors` applies the same strict chain and SAN name validation to encrypted transports; it does not install certificates in a persistent store. Keep caller-owned root certificates alive with their clients. Isolated custom-root trust and HTTP/2 ALPN verification require modern .NET. QUIC verification also requires a host with usable QUIC support. HTTP/1.1 and HTTP/2 connections to a different address with the original URI identity require .NET 10 or later. HTTP/3 DDR candidates with a different connection address are marked `Unsupported`, because the HTTP/3 client cannot retain that routing and authority combination for GET or POST. Same-address HTTP/3 and alternate-address DoQ remain available when the runtime and host support QUIC; same-address DoH and DoT remain available on older targets.
+
+Some networks advertise their encrypted resolver through DHCP (DNR, RFC 9463). On Windows, `DnsNetworkResolver.DiscoverAsync` asks the DHCP client for it:
+
+```csharp
+DnsNetworkResolver[] advertised = await DnsNetworkResolver.DiscoverAsync();
+DnsNetworkResolver? usable = advertised.FirstOrDefault(resolver => resolver.Bindings.Count > 0);
+if (usable != null) {
+    using var encrypted = new ClientX(usable.CreateConfiguration());
+}
+```
+
+On other systems, and for IPv6, pass the option data from the DHCP client to `ParseDhcpV4` (option 162) or `ParseDhcpV6` (option 144). The client connects to the advertised address and requires a certificate for the advertised name. DHCP itself is not authenticated, so a certificate does not make an unknown network's resolver trustworthy. DNS over HTTPS to an advertised address needs .NET 10, and DNS over HTTP/3 is not supported there.
 
 #### DNS Service Discovery (DNS-SD)
 ```csharp
