@@ -28,7 +28,34 @@ public sealed class HttpConnectionRecoveryTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task DeadHttp2ConnectionIsReplaced(bool retry) {
+    public Task DeadHttp2ConnectionIsReplaced(bool retry) => WithServerAsync(async (client, proxy) => {
+        Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("one.example", DnsRecordType.A, retryOnTransient: false)).Status);
+        int before = proxy.Connections;
+        proxy.FreezeOpenConnections();
+
+        if (!retry) {
+            DnsResponse timedOut = await client.Resolve("two.example", DnsRecordType.A, retryOnTransient: false);
+            Assert.Equal(DnsQueryErrorCode.Timeout, timedOut.ErrorCode);
+        }
+        DnsResponse recovered = await client.Resolve("three.example", DnsRecordType.A, retryOnTransient: retry, retryDelayMs: 1);
+        Assert.Equal(DnsResponseCode.NoError, recovered.Status);
+        Assert.Equal(before + 1, proxy.Connections);
+    });
+
+    /// <summary>An HTTP error for another name shows that the connection works, so one stalled name does not replace it.</summary>
+    [Fact]
+    public Task HttpErrorKeepsTheConnection() => WithServerAsync(async (client, proxy) => {
+        Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("one.example", DnsRecordType.A, retryOnTransient: false)).Status);
+        int before = proxy.Connections;
+        Task<DnsResponse> stalled = client.Resolve("stall.example", DnsRecordType.A, retryOnTransient: false);
+        await Task.Delay(200);
+        await Assert.ThrowsAsync<DnsClientException>(() => client.Resolve("error.example", DnsRecordType.A, retryOnTransient: false));
+        Assert.Equal(DnsQueryErrorCode.Timeout, (await stalled).ErrorCode);
+        Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("two.example", DnsRecordType.A, retryOnTransient: false)).Status);
+        Assert.Equal(before, proxy.Connections);
+    });
+
+    private static async Task WithServerAsync(Func<ClientX, Proxy, Task> test) {
         using RSA key = RSA.Create(2048);
         using X509Certificate2 certificate = TestUtilities.CreateTlsCertificate(
             new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
@@ -42,6 +69,14 @@ public sealed class HttpConnectionRecoveryTests {
         application.Map("/dns-query", async context => {
             string encoded = context.Request.Query["dns"].ToString().Replace('-', '+').Replace('_', '/');
             byte[] query = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
+            string text = System.Text.Encoding.ASCII.GetString(query);
+            if (text.Contains("stall", StringComparison.Ordinal)) {
+                await Task.Delay(Timeout.Infinite, context.RequestAborted);
+            }
+            if (text.Contains("error", StringComparison.Ordinal)) {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
             context.Response.ContentType = "application/dns-message";
             await context.Response.Body.WriteAsync(TestUtilities.CreateResponseFromQuery(query), context.RequestAborted);
         });
@@ -54,17 +89,7 @@ public sealed class HttpConnectionRecoveryTests {
             TimeOut = 3000
         };
         using var client = new ClientX(configuration, ignoreCertificateErrors: true);
-        Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("one.example", DnsRecordType.A, retryOnTransient: false)).Status);
-        int before = proxy.Connections;
-        proxy.FreezeOpenConnections();
-
-        if (!retry) {
-            DnsResponse timedOut = await client.Resolve("two.example", DnsRecordType.A, retryOnTransient: false);
-            Assert.Equal(DnsQueryErrorCode.Timeout, timedOut.ErrorCode);
-        }
-        DnsResponse recovered = await client.Resolve("three.example", DnsRecordType.A, retryOnTransient: retry, retryDelayMs: 1);
-        Assert.Equal(DnsResponseCode.NoError, recovered.Status);
-        Assert.Equal(before + 1, proxy.Connections);
+        await test(client, proxy);
     }
 
     /// <summary>Forwards TCP, and can swallow everything on the open connections as a lost network path does.</summary>
@@ -103,7 +128,9 @@ public sealed class HttpConnectionRecoveryTests {
             try {
                 int count;
                 while ((count = await from.ReceiveAsync(buffer, SocketFlags.None)) > 0) {
-                    if (number > Volatile.Read(ref _frozenUpTo)) await to.SendAsync(buffer.AsMemory(0, count), SocketFlags.None);
+                    if (number > Volatile.Read(ref _frozenUpTo)) {
+                        await to.SendAsync(buffer.AsMemory(0, count), SocketFlags.None);
+                    }
                 }
             } catch (Exception exception) when (exception is ObjectDisposedException or SocketException) {
                 // One side closed.
@@ -112,7 +139,9 @@ public sealed class HttpConnectionRecoveryTests {
 
         public void Dispose() {
             _listener.Stop();
-            foreach (Socket socket in _sockets) socket.Dispose();
+            foreach (Socket socket in _sockets) {
+                socket.Dispose();
+            }
         }
     }
 }

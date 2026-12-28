@@ -56,7 +56,8 @@ namespace DnsClientX {
             }
             if (timeoutMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutMilliseconds));
 
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task? stillRunning = null;
             deadline.CancelAfter(timeoutMilliseconds);
             try {
                 var route = new QueryRoute();
@@ -75,14 +76,26 @@ namespace DnsClientX {
                 ObserveFault(first);
                 ObserveFault(second);
                 Task<byte[]> winner = await Task.WhenAny(first, second).ConfigureAwait(false);
-                if (winner.Status != TaskStatus.RanToCompletion) winner = winner == first ? second : first;
+                if (winner.Status != TaskStatus.RanToCompletion) {
+                    winner = winner == first ? second : first;
+                }
                 byte[] response = await winner.ConfigureAwait(false);
-                if (winner == second && !silent!.HasReceivedSince(route.Started)) {
+                if (winner == first) {
+                    // Other lookups share the new connection, and canceling the copy there could break it. The copy
+                    // runs until its reply or deadline, and counts as an unanswered query until then.
+                    if (!second.IsCompleted) {
+                        stillRunning = second;
+                        TrackAbandonedQuery(second);
+                    }
+                    return response;
+                }
+                deadline.Cancel();
+                // Wait until the canceled copy is counted as an unanswered query.
+                await Task.WhenAny(first).ConfigureAwait(false);
+                if (!silent!.HasReceivedSince(route.Started)) {
                     // The new connection answered and the old one is still silent. Its other queries move over too.
                     silent.Retire(new DnsStreamConnectionException("The DNS stream connection stopped answering."));
                 }
-                // The other copy of the query is no longer needed.
-                deadline.Cancel();
                 return response;
             } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
                 && deadline.IsCancellationRequested) {
@@ -92,6 +105,13 @@ namespace DnsClientX {
                 && deadline.IsCancellationRequested) {
                 throw new TimeoutException(
                     $"The DNS stream query timed out after {timeoutMilliseconds} milliseconds.", exception);
+            } finally {
+                if (stillRunning == null) {
+                    deadline.Dispose();
+                } else {
+                    _ = stillRunning.ContinueWith(_ => deadline.Dispose(), CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
             }
         }
 
@@ -136,7 +156,9 @@ namespace DnsClientX {
                     useDedicated = key.LocalPort == 0
                         && (connection.HasReceivedSince(route.Started) || attempt == maximumAttempts - 1);
                 } finally {
-                    if (dedicated) connection.CloseWhenIdle();
+                    if (dedicated) {
+                        connection.CloseWhenIdle();
+                    }
                 }
             }
         }
@@ -145,7 +167,9 @@ namespace DnsClientX {
             connection = route.Connection;
             // A fixed local port allows only one connection.
             if (key.LocalPort != 0 || connection == null || !connection.WasConnectedBefore(route.Started)
-                || connection.HasReceivedSince(route.Started)) return false;
+                || connection.HasReceivedSince(route.Started)) {
+                return false;
+            }
             // Queries already sent on it can still be answered. Another query may have detached it first.
             if (TryRemoveConnection(key, connection)) {
                 Detach(connection);
@@ -158,7 +182,9 @@ namespace DnsClientX {
             _detached[connection] = 0;
             _ = connection.Closed.ContinueWith(_ => _detached.TryRemove(connection, out byte _), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            if (Volatile.Read(ref _disposed) != 0) connection.Dispose();
+            if (Volatile.Read(ref _disposed) != 0) {
+                connection.Dispose();
+            }
         }
 
         private static void ObserveFault(Task task) =>

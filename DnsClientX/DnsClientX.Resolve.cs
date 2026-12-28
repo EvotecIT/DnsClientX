@@ -130,6 +130,7 @@ namespace DnsClientX {
             }
 
             Configuration? queryConfiguration = null;
+            HttpClientLease? httpLease = null;
             try {
                 // lets we execute valid dns host name strategy
                 queryConfiguration = queryConfigurationOverride ?? EndpointConfiguration.CreateQuerySnapshot(name);
@@ -221,6 +222,7 @@ namespace DnsClientX {
                         using HttpClientLease? queryLease = queryConfiguration.WireTransport == null && IsHttpBasedTransport(queryConfiguration.RequestFormat)
                             && queryConfiguration.RequestFormat != DnsRequestFormat.DnsOverGrpc
                             ? AcquireHttpClient(queryConfiguration, ignoreCertificateErrors) : null;
+                        httpLease = queryLease;
                         HttpClient? queryClient = queryLease?.Client;
                         if (queryConfiguration.WireTransport != null) {
                             response = await ResolveOptionalWireTransportAsync(queryConfiguration, name, type,
@@ -341,6 +343,10 @@ namespace DnsClientX {
                 if (!cancellationToken.IsCancellationRequested
                     && DnsQueryDiagnostics.ClassifyFailure(ex) is DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network) {
                     EndpointConfiguration.MarkHostnameUnavailable(queryConfiguration?.Hostname);
+                }
+                if (ex is DnsClientException) {
+                    // Raised for an HTTP response that was refused, so the connection works.
+                    httpLease?.RecordAnswer(this);
                 }
                 FinalizeAuditException(auditEntry, ex, stopwatch);
                 throw;

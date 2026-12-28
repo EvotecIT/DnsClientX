@@ -30,7 +30,9 @@ public partial class ClientX {
             if (!_httpClientUseCounts.TryGetValue(client, out int count)) return;
             if (count == 1) _httpClientUseCounts.Remove(client);
             else _httpClientUseCounts[client] = count - 1;
-            if (count == 1 && _retiredHttpClients.Remove(client)) client.Dispose();
+            if (count == 1 && _retiredHttpClients.Remove(client)) {
+                client.Dispose();
+            }
             TrimManagedHttpClients(Client);
         }
     }
@@ -40,18 +42,32 @@ public partial class ClientX {
     // since this lookup began, later lookups get a new client. A server that only stalls one name keeps its own.
     private void RecordHttpOutcome(HttpClient client, string host, bool usedBefore, long started, DnsResponse response) {
         lock (_lock) {
-            if (!_managedClients.Contains(client)) return;
-            _httpAnswerTimes.TryGetValue((client, host), out long lastAnswer);
             if (response.ErrorCode is not (DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network)) {
-                _httpAnswerTimes[(client, host)] = Stopwatch.GetTimestamp();
+                RecordHttpAnswer(client, host);
                 return;
             }
+            if (!_managedClients.Contains(client)) {
+                return;
+            }
+            _httpAnswerTimes.TryGetValue((client, host), out long lastAnswer);
             _httpAnswerTimes[(client, host)] = lastAnswer;
-            if (response.ErrorCode != DnsQueryErrorCode.Timeout || !usedBefore || lastAnswer >= started) return;
+            if (response.ErrorCode != DnsQueryErrorCode.Timeout || !usedBefore || lastAnswer >= started) {
+                return;
+            }
             ForgetHttpClient(client);
-            if (ReferenceEquals(Client, client)) Client = null;
+            if (ReferenceEquals(Client, client)) {
+                Client = null;
+            }
             // The caller's lease is still open, so releasing the last lease disposes the client.
             _retiredHttpClients.Add(client);
+        }
+    }
+
+    private void RecordHttpAnswer(HttpClient client, string host) {
+        lock (_lock) {
+            if (_managedClients.Contains(client)) {
+                _httpAnswerTimes[(client, host)] = Stopwatch.GetTimestamp();
+            }
         }
     }
 
@@ -90,6 +106,8 @@ public partial class ClientX {
             _usedBefore = usedBefore;
         }
         internal HttpClient Client { get; }
+        /// <summary>The server sent something, even if it was not a usable DNS response.</summary>
+        internal void RecordAnswer(ClientX owner) => owner.RecordHttpAnswer(Client, _host);
         internal void RecordOutcome(DnsResponse response) =>
             _owner?.RecordHttpOutcome(Client, _host, _usedBefore, _started, response);
         public void Dispose() => Interlocked.Exchange(ref _owner, null)?.ReleaseHttpClient(Client);

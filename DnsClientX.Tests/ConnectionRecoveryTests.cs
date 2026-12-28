@@ -20,7 +20,9 @@ public sealed class ConnectionRecoveryTests {
             int answered = 0;
             while (true) {
                 byte[] query = await TcpServer.ReadAsync(stream, token);
-                if (connection > 1 || ++answered == 1) await TcpServer.AnswerAsync(stream, query, token);
+                if (connection > 1 || ++answered == 1) {
+                    await TcpServer.AnswerAsync(stream, query, token);
+                }
             }
         });
         using ClientX client = server.CreateClient(2000);
@@ -38,6 +40,7 @@ public sealed class ConnectionRecoveryTests {
             if (connection > 1) {
                 await TcpServer.ReadAsync(stream, token);
                 repeated.TrySetResult(true);
+                await TcpServer.AnswerAsync(stream, await TcpServer.ReadAsync(stream, token), token);
                 await TcpServer.ReadAsync(stream, token);
                 return;
             }
@@ -50,6 +53,10 @@ public sealed class ConnectionRecoveryTests {
         Assert.Equal(DnsResponseCode.NoError, (await Lookup(client, "one.example")).Status);
         Assert.Equal(DnsResponseCode.NoError, (await Lookup(client, "slow.example")).Status);
         Assert.True(repeated.Task.IsCompleted);
+        // The unanswered copy still counts against an endpoint limit, and leaves the new connection usable.
+        Assert.NotNull(client.TakeAbandonedQuery());
+        Assert.Equal(DnsResponseCode.NoError, (await Lookup(client, "next.example")).Status);
+        Assert.Equal(2, server.Connections);
     }
 
     /// <summary>A server that answers one query per connection loses none of a parallel burst.</summary>
@@ -163,7 +170,9 @@ public sealed class ConnectionRecoveryTests {
         public void Dispose() {
             _stop.Cancel();
             _listener.Stop();
-            foreach (TcpClient peer in _peers) peer.Dispose();
+            foreach (TcpClient peer in _peers) {
+                peer.Dispose();
+            }
         }
     }
 }

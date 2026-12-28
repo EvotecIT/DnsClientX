@@ -108,7 +108,9 @@ namespace DnsClientX.Tests {
                     UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
                     int number = Interlocked.Increment(ref queries);
                     var nameServers = new string[10];
-                    for (int index = 0; index < nameServers.Length; index++) nameServers[index] = $"ns{index}.z{number}.test";
+                    for (int index = 0; index < nameServers.Length; index++) {
+                        nameServers[index] = $"ns{index}.z{number}.test";
+                    }
                     await SendAsync(server, ReferralWithoutGlue(received.Buffer, ReadQuestion(received.Buffer).Name, nameServers),
                         received.RemoteEndPoint, timeout.Token);
                 }
@@ -128,6 +130,32 @@ namespace DnsClientX.Tests {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => responder);
         }
 
+        /// <summary>A referral whose usable server lies beyond the lookup limit is a failure, not an empty answer.</summary>
+        [Fact]
+        public async Task ResolveFromRoot_ReportsSkippedNameServers() {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+            Task responder = Task.Run(async () => {
+                for (int index = 0; index < 11; index++) {
+                    UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
+                    byte[] response = index == 0
+                        ? ReferralWithoutGlue(received.Buffer, "example.com", "ns1.test", "ns2.test", "ns3.test", "ns4.test", "ns5.test", "ns6.test")
+                        : NoData(received.Buffer, "test");
+                    await SendAsync(server, response, received.RemoteEndPoint, timeout.Token);
+                }
+            }, timeout.Token);
+
+            using var client = new ClientX();
+            client.EndpointConfiguration.EnableQNameMinimization = false;
+            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+                new[] { "127.0.0.1" }, maxHops: 10, port: port, cancellationToken: timeout.Token);
+            await responder;
+
+            Assert.Equal(DnsResponseCode.ServerFailure, response.Status);
+            Assert.Contains("limit of name-server lookups for example.com", response.Error, StringComparison.Ordinal);
+        }
+
         /// <summary>Servers that never answer cannot hold one lookup longer than its time limit.</summary>
         [Fact]
         public async Task ResolveFromRoot_BoundsTotalTime() {
@@ -136,7 +164,9 @@ namespace DnsClientX.Tests {
             using var silent = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
             int port = ((IPEndPoint)silent.Client.LocalEndPoint!).Port;
             var servers = new string[100];
-            for (int index = 0; index < servers.Length; index++) servers[index] = $"127.0.0.{index + 1}";
+            for (int index = 0; index < servers.Length; index++) {
+                servers[index] = $"127.0.0.{index + 1}";
+            }
             using var client = new ClientX();
             client.EndpointConfiguration.TimeOut = 100;
             DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -148,8 +147,13 @@ namespace DnsClientX {
                 .ToArray();
             if (rootServers.Length == 0) throw new ArgumentException("At least one root-server seed is required.", nameof(servers));
 
-            var clock = Stopwatch.StartNew();
-            TimeSpan timeLimit = TimeSpan.FromMilliseconds((double)EndpointConfiguration.TimeOut * MaxRootTimeouts);
+            // Also ends the query that is running when the time is up. The caller's own cancellation still throws.
+            TimeSpan timeLimit = TimeSpan.FromMilliseconds(
+                Math.Min((long)Math.Max(1, EndpointConfiguration.TimeOut) * MaxRootTimeouts, int.MaxValue));
+            string timeLimitError = FormattableString.Invariant(
+                $"Iterative resolution stopped after {timeLimit.TotalSeconds:0.###} seconds.");
+            using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limited.CancelAfter(timeLimit);
             var state = new RootResolutionState(
                 rootServers,
                 maxHops,
@@ -157,7 +161,7 @@ namespace DnsClientX {
                 requestDnsSec || validateDnsSec,
                 enableQNameMinimization,
                 compactAnswersOk,
-                new RootWorkLimit(MaxRootQueries, clock, timeLimit));
+                new RootWorkLimit(MaxRootQueries));
             string normalizedName = NormalizeIterativeName(name);
             DnsResponse response;
             try {
@@ -166,16 +170,20 @@ namespace DnsClientX {
                     type,
                     rootServers,
                     state,
-                    cancellationToken).ConfigureAwait(false);
+                    limited.Token).ConfigureAwait(false);
             } catch (RootWorkLimitException exception) {
-                response = CreateRootLimitFailure(name, type, exception);
+                response = CreateRootLimitFailure(name, type, exception.Message);
+                validateDnsSec = false;
+            } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
+                response = CreateRootLimitFailure(name, type, timeLimitError);
                 validateDnsSec = false;
             }
             response.QNameMinimizedQueryCount = state.MinimizedQueryCount;
             response.QNameMinimizationFallbackCount = state.MinimizationFallbackCount;
             if (validateDnsSec) {
-                var dnsSecLimit = new RootWorkLimit(MaxRootDnsSecQueries, clock, timeLimit);
-                var validator = new DnsSecValidationEngine(async (materialName, materialType, token) => {
+                var dnsSecLimit = new RootWorkLimit(MaxRootDnsSecQueries);
+                bool dnsSecLimitReached = false;
+                var validator = new DnsSecValidationEngine(async (materialName, materialType, _) => {
                     var materialState = new RootResolutionState(
                         rootServers,
                         maxHops,
@@ -190,9 +198,13 @@ namespace DnsClientX {
                             materialType,
                             rootServers,
                             materialState,
-                            token).ConfigureAwait(false);
+                            limited.Token).ConfigureAwait(false);
                     } catch (RootWorkLimitException exception) {
-                        return CreateRootLimitFailure(materialName, materialType, exception);
+                        dnsSecLimitReached = true;
+                        return CreateRootLimitFailure(materialName, materialType, exception.Message);
+                    } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
+                        dnsSecLimitReached = true;
+                        return CreateRootLimitFailure(materialName, materialType, timeLimitError);
                     }
                 }, trustAnchorStorePath: trustAnchorStorePath,
                     signatureVerifier: signatureVerifier,
@@ -229,6 +241,7 @@ namespace DnsClientX {
                     && validation.Status != DnsSecValidationStatus.Indeterminate) {
                     validation = insecureSegment.Value;
                 }
+                response.ResolutionLimitReached |= dnsSecLimitReached;
                 response.DnsSecValidationStatus = validation.Status;
                 response.DnsSecCompactDenial &= validation.Status == DnsSecValidationStatus.Secure;
                 response.DnsSecValidationMessage = validation.Message;
@@ -376,7 +389,11 @@ namespace DnsClientX {
                         return referral.Response;
                     }
 
-                    string[] nextServers = await ResolveReferralServers(referral, state, cancellationToken).ConfigureAwait(false);
+                    (string[] nextServers, bool lookupsLimited) = await ResolveReferralServers(referral, state, cancellationToken).ConfigureAwait(false);
+                    if (nextServers.Length == 0 && lookupsLimited) {
+                        return CreateRootLimitFailure(name, type,
+                            $"Iterative resolution found no address within its limit of name-server lookups for {referral.Zone}.");
+                    }
                     if (nextServers.Length == 0) {
                         return referral.Response;
                     }
@@ -390,7 +407,7 @@ namespace DnsClientX {
             }
         }
 
-        private async Task<string[]> ResolveReferralServers(
+        private async Task<(string[] Addresses, bool Limited)> ResolveReferralServers(
             Referral referral,
             RootResolutionState state,
             CancellationToken cancellationToken) {
@@ -407,6 +424,7 @@ namespace DnsClientX {
                 }
             }
 
+            bool limited = false;
             int usableNameServers = nameServersWithGlue.Count;
             int lookedUpNameServers = 0;
             foreach (string nameServer in referral.NameServers) {
@@ -415,13 +433,16 @@ namespace DnsClientX {
                 }
                 if (state.NameServerAddressCache.TryGetValue(nameServer, out string[]? cachedAddresses)) {
                     addresses.AddRange(cachedAddresses);
-                    if (cachedAddresses.Length > 0) usableNameServers++;
+                    if (cachedAddresses.Length > 0) {
+                        usableNameServers++;
+                    }
                     continue;
                 }
 
                 if (state.NameServerLookupDepth >= MaxNameServerLookupDepth
                     || usableNameServers >= EnoughNameServersPerReferral
                     || lookedUpNameServers >= MaxNameServersPerReferral) {
+                    limited = true;
                     continue;
                 }
                 if (!state.ActiveNameServerLookups.Add(nameServer)) {
@@ -431,6 +452,7 @@ namespace DnsClientX {
 
                 try {
                     var resolvedAddresses = new List<string>();
+                    bool lookupLimited = false;
                     foreach (DnsRecordType addressType in new[] { DnsRecordType.A, DnsRecordType.AAAA }) {
                         RootResolutionState addressState = state.CreateAddressLookupState();
                         DnsResponse addressResponse = await ResolveIteratively(
@@ -439,6 +461,7 @@ namespace DnsClientX {
                             state.RootServers,
                             addressState,
                             cancellationToken).ConfigureAwait(false);
+                        lookupLimited |= addressResponse.ResolutionLimitReached;
                         foreach (DnsAnswer answer in addressResponse.Answers ?? Array.Empty<DnsAnswer>()) {
                             if (answer.Type == addressType
                                 && answer.Name.TrimEnd('.').Equals(nameServer, StringComparison.OrdinalIgnoreCase)
@@ -451,15 +474,21 @@ namespace DnsClientX {
                     string[] result = resolvedAddresses
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToArray();
-                    state.NameServerAddressCache[nameServer] = result;
+                    if (result.Length > 0 || !lookupLimited) {
+                        // A lookup nested less deeply may still find what this one had to leave out.
+                        state.NameServerAddressCache[nameServer] = result;
+                    }
+                    limited |= lookupLimited;
                     addresses.AddRange(result);
-                    if (result.Length > 0) usableNameServers++;
+                    if (result.Length > 0) {
+                        usableNameServers++;
+                    }
                 } finally {
                     state.ActiveNameServerLookups.Remove(nameServer);
                 }
             }
 
-            return addresses.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return (addresses.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), limited);
         }
 
         internal static string[] GetInBailiwickGlueAddresses(
@@ -664,32 +693,22 @@ namespace DnsClientX {
             };
         }
 
-        private static DnsResponse CreateRootLimitFailure(string name, DnsRecordType type, RootWorkLimitException exception) {
-            DnsResponse response = CreateRootFailure(name, type, exception.Message);
+        private static DnsResponse CreateRootLimitFailure(string name, DnsRecordType type, string error) {
+            DnsResponse response = CreateRootFailure(name, type, error);
             response.ResolutionLimitReached = true;
             return response;
         }
 
-        /// <summary>Counts the queries of one lookup, including those for name-server addresses, and its total time.</summary>
+        /// <summary>Counts the queries of one lookup, including those for name-server addresses.</summary>
         private sealed class RootWorkLimit {
             private readonly int _maximum;
-            private readonly Stopwatch _clock;
-            private readonly TimeSpan _timeLimit;
             private int _sent;
 
-            internal RootWorkLimit(int maximum, Stopwatch clock, TimeSpan timeLimit) {
-                _maximum = maximum;
-                _clock = clock;
-                _timeLimit = timeLimit;
-            }
+            internal RootWorkLimit(int maximum) => _maximum = maximum;
 
             internal void Take() {
                 if (Interlocked.Increment(ref _sent) > _maximum) {
                     throw new RootWorkLimitException($"Iterative resolution stopped after {_maximum} queries.");
-                }
-                if (_clock.Elapsed > _timeLimit) {
-                    throw new RootWorkLimitException(FormattableString.Invariant(
-                        $"Iterative resolution stopped after {_timeLimit.TotalSeconds:0.###} seconds."));
                 }
             }
         }
