@@ -57,6 +57,13 @@ public class AdditionalTypedRecordTests {
         Assert.Equal("mQECAw==", Parse<OpenPgpKeyRecord>(DnsRecordType.OPENPGPKEY, raw).PublicKey);
     }
 
+    /// <summary>Zone files can wrap Base64 text over several lines in parentheses.</summary>
+    [Fact]
+    public void WrappedBase64IsRead() {
+        Assert.Equal("mQECAw==", Parse<OpenPgpKeyRecord>(DnsRecordType.OPENPGPKEY, "( mQEC\n\tAw== )").PublicKey);
+        Assert.Equal("mQECAw==", Parse<CertRecord>(DnsRecordType.CERT, "PKIX 12345 RSASHA256 (mQEC\n\tAw==)").Certificate);
+    }
+
     /// <summary>CERT is read from the generic wire form and from text with names or numbers.</summary>
     [Theory]
     [InlineData("\\# 9 0001303908 99010203")]

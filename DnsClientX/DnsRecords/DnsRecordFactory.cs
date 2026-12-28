@@ -14,7 +14,9 @@ public static class DnsRecordFactory {
     /// <returns>A typed record, or an <see cref="UnknownRecord"/> preserving unsupported or malformed data.</returns>
     public static object? Create(DnsAnswer answer, bool parseTypedTxtRecords = false) {
         string data = answer.Data;
-        if (answer.Type is DnsRecordType.OPENPGPKEY or DnsRecordType.CERT) return CreateBinary(answer.Type, data);
+        if (answer.Type is DnsRecordType.OPENPGPKEY or DnsRecordType.CERT) {
+            return CreateBinary(answer.Type, data);
+        }
         if (data.TrimStart().StartsWith("\\#", StringComparison.Ordinal)) return new UnknownRecord(data);
         switch (answer.Type) {
             case DnsRecordType.A:
@@ -193,8 +195,12 @@ public static class DnsRecordFactory {
     /// <summary>Parses types that arrive as generic RFC 3597 data from the wire and as Base64 text from zone files and JSON.</summary>
     private static object CreateBinary(DnsRecordType type, string data) {
         if (data.TrimStart().StartsWith("\\#", StringComparison.Ordinal)) {
-            if (!DnsPresentationFormat.TryDecodeRfc3597(data, out byte[] rdata)) return new UnknownRecord(data);
-            if (type == DnsRecordType.OPENPGPKEY && rdata.Length > 0) return new OpenPgpKeyRecord(Convert.ToBase64String(rdata));
+            if (!DnsPresentationFormat.TryDecodeRfc3597(data, out byte[] rdata)) {
+                return new UnknownRecord(data);
+            }
+            if (type == DnsRecordType.OPENPGPKEY && rdata.Length > 0) {
+                return new OpenPgpKeyRecord(Convert.ToBase64String(rdata));
+            }
             if (type == DnsRecordType.CERT && rdata.Length > 5) {
                 return new CertRecord((ushort)((rdata[0] << 8) | rdata[1]), (ushort)((rdata[2] << 8) | rdata[3]),
                     (DnsKeyAlgorithm)rdata[4], Convert.ToBase64String(rdata, 5, rdata.Length - 5));
@@ -202,16 +208,23 @@ public static class DnsRecordFactory {
             return new UnknownRecord(data);
         }
 
-        string[] fields = data.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        // Zone files put parentheses around data that continues on the next line.
+        string[] fields = data.Replace('(', ' ').Replace(')', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         int first = type == DnsRecordType.CERT ? 3 : 0;
-        if (fields.Length <= first) return new UnknownRecord(data);
+        if (fields.Length <= first) {
+            return new UnknownRecord(data);
+        }
         string encoded = string.Concat(fields.Skip(first));
         try {
-            if (Base64Text.Decode(encoded).Length == 0) return new UnknownRecord(data);
+            if (Base64Text.Decode(encoded).Length == 0) {
+                return new UnknownRecord(data);
+            }
         } catch (FormatException) {
             return new UnknownRecord(data);
         }
-        if (type == DnsRecordType.OPENPGPKEY) return new OpenPgpKeyRecord(encoded);
+        if (type == DnsRecordType.OPENPGPKEY) {
+            return new OpenPgpKeyRecord(encoded);
+        }
         return TryParseCertificateType(fields[0], out ushort certificateType)
             && ushort.TryParse(fields[1], out ushort keyTag)
             && Enum.TryParse(fields[2], true, out DnsKeyAlgorithm algorithm)
