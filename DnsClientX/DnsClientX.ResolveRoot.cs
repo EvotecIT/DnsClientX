@@ -658,7 +658,8 @@ namespace DnsClientX {
             }
             if (step != null) {
                 step.Error = string.IsNullOrEmpty(response.Error) ? null : response.Error;
-                if (response.Exception == null) {
+                // Without a message, nothing was sent or no reply could be read.
+                if (response.WireMessage is { Length: > 0 }) {
                     // Copied, because the final response later gets the records of its aliases and authenticated lifetimes.
                     step.Outcome = DnsRootTraceOutcome.Rejected;
                     step.Status = response.Status;

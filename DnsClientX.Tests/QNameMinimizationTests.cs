@@ -56,6 +56,17 @@ namespace DnsClientX.Tests {
             Assert.Equal(DnsRootTracePurpose.NameServerAddress, trace.Steps[2].Purpose);
         }
 
+        /// <summary>A server name without an address is not reported as a reply.</summary>
+        [Fact]
+        public async Task TraceFromRoot_ReportsAServerNameWithoutAddress() {
+            using var client = new ClientX();
+
+            DnsRootTrace trace = await client.TraceFromRootAsync("example.com", servers: new[] { "invalid name" });
+
+            Assert.All(trace.Steps, step => Assert.Equal((DnsRootTraceOutcome.NoReply, (DnsResponseCode?)null), (step.Outcome, step.Status)));
+            Assert.NotNull(trace.Steps[0].Error);
+        }
+
         /// <summary>The resolver reveals one label at a time and sends the final type only to the authoritative zone.</summary>
         [Fact]
         public async Task ResolveFromRoot_MinimizesDelegationQueries() {
