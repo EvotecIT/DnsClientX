@@ -18,6 +18,7 @@ public class StaleCacheTests {
     private const int Silent = -1;
     private const int ServerFailureUnreachable = -2;
     private const int ServerFailureBogus = -3;
+    private const int NameErrorWithSoa = -4;
 
     /// <summary>Without the option an expired answer is never returned, also when another client kept it.</summary>
     [Fact]
@@ -165,6 +166,22 @@ public class StaleCacheTests {
             }
             Assert.All(await lookups, response => Assert.Equal(DnsResponseSource.Cache, response.ResponseSource));
         }
+    }
+
+    /// <summary>A negative answer is not kept, also when it was read from the cache before it expired.</summary>
+    [Fact]
+    public async Task NegativeAnswerIsNeverUsedAfterItExpires() {
+        using var server = new Server { Mode = NameErrorWithSoa };
+        using var client = CreateClient(server, staleAge: TimeSpan.FromHours(1));
+        string name = NewName();
+        await client.Resolve(name);
+        Assert.Equal(DnsResponseSource.Cache, (await client.Resolve(name)).ResponseSource);
+        await Task.Delay(2100);
+        server.Mode = Silent;
+
+        DnsResponse response = await client.Resolve(name, retryOnTransient: false);
+
+        Assert.Equal((DnsQueryErrorCode.Timeout, DnsResponseCode.ServerFailure), (response.ErrorCode, response.Status));
     }
 
     /// <summary>A client that wants expired answers also keeps those that a client without the option stored.</summary>
@@ -406,7 +423,7 @@ public class StaleCacheTests {
         internal void DropNext(int packets) => Volatile.Write(ref _drop, packets);
 
         private byte[] Answer(byte[] query, int mode) {
-            int status = mode < 0 ? (int)DnsResponseCode.ServerFailure : mode;
+            int status = mode == NameErrorWithSoa ? (int)DnsResponseCode.NXDomain : mode < 0 ? (int)DnsResponseCode.ServerFailure : mode;
             byte[] reply = TestUtilities.CreateResponseFromQuery(query, (ushort)(0x8180 | status));
             if (mode == 0) {
                 reply[7] = 1;
@@ -416,6 +433,11 @@ public class StaleCacheTests {
                 // OPT with extended error 22, "No Reachable Authority".
                 reply[11] = 1;
                 return reply.Concat(new byte[] { 0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 6, 0, 15, 0, 2, 0, 22 }).ToArray();
+            }
+            if (mode == NameErrorWithSoa) {
+                // SOA of the root with a negative lifetime of two seconds.
+                reply[9] = 1;
+                return reply.Concat(new byte[] { 0, 0, 6, 0, 1, 0, 0, 0, 2, 0, 22, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2 }).ToArray();
             }
             if (mode == ServerFailureBogus) {
                 // Extended error 6, "DNSSEC Bogus", as well as 22.

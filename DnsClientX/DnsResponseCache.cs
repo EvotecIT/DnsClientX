@@ -93,7 +93,7 @@ namespace DnsClientX {
                     if (!entry.IsExpired(utcNow, timestamp)) {
                         found = entry;
                         staleLifetime = LimitToProof(entry.Response, entry.Expiration, staleLifetime);
-                        if (staleLifetime > entry.StaleLifetime) {
+                        if (staleLifetime > entry.StaleLifetime && CanOutliveExpiration(entry.Response)) {
                             entry.StaleLifetime = staleLifetime;
                         }
                         if (claimRefresh && !entry.RefreshStarted
@@ -251,6 +251,10 @@ namespace DnsClientX {
                 }
             }
         }
+
+        /// <summary>Only answers with records are kept. An old negative one could end a search through several domains too early.</summary>
+        internal static bool CanOutliveExpiration(DnsResponse response) =>
+            response.Status == DnsResponseCode.NoError && response.RequestedAnswerPresent;
 
         /// <summary>A validated answer is never kept longer than the signatures that prove it.</summary>
         private static TimeSpan LimitToProof(DnsResponse response, DateTimeOffset expiration, TimeSpan staleLifetime) {

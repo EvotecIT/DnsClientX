@@ -430,8 +430,7 @@ namespace DnsClientX {
 
                     if (ttl > TimeSpan.Zero) {
                         _cache.Set(cacheKey!, response, ttl, name, type,
-                            // An old negative answer could end a search through several domains too early.
-                            response.Status == DnsResponseCode.NoError && response.RequestedAnswerPresent ? MaxStaleAge : TimeSpan.Zero);
+                            DnsResponseCache.CanOutliveExpiration(response) ? MaxStaleAge : TimeSpan.Zero);
                     }
                 }
 
