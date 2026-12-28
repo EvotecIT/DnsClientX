@@ -194,29 +194,11 @@ namespace DnsClientX {
             }
         }
 
+        // RFC 9250 section 5.4 requires padding, so this does not depend on the configuration.
         private static DnsMessage CreatePaddedQuery(string name, DnsRecordType type, bool requestDnsSec,
-            bool validateDnsSec, Configuration configuration) {
-            DnsMessage initial = DnsWireQueryBuilder.BuildQuery(name, type, requestDnsSec, configuration,
-                checkingDisabled: configuration.CheckingDisabled || validateDnsSec, transactionId: 0);
-            byte[] bytes = initial.SerializeDnsWireFormat();
-            if (HasConfiguredPadding(configuration)) return initial;
-            bool alreadyHasOpt = bytes[10] != 0 || bytes[11] != 0;
-            int optionOverhead = alreadyHasOpt ? 4 : 15;
-            int paddingLength = (128 - ((bytes.Length + optionOverhead) % 128)) % 128;
-            return DnsWireQueryBuilder.BuildQuery(name, type, requestDnsSec, configuration,
-                checkingDisabled: configuration.CheckingDisabled || validateDnsSec,
-                transactionId: 0,
-                additionalOptions: new[] { new PaddingOption(paddingLength) });
-        }
-
-        private static bool HasConfiguredPadding(Configuration configuration) {
-            if (configuration.EdnsOptions?.PaddingLength > 0) return true;
-            if (configuration.EdnsOptions?.Options == null) return false;
-            foreach (EdnsOption option in configuration.EdnsOptions.Options) {
-                if (option.Code == 12) return true;
-            }
-            return false;
-        }
+            bool validateDnsSec, Configuration configuration) =>
+            DnsWireQueryBuilder.BuildEncryptedQuery(name, type, requestDnsSec, configuration,
+                configuration.CheckingDisabled || validateDnsSec, transactionId: 0, alwaysPad: true);
 
         internal static bool HasConfiguredOption(Configuration configuration, ushort optionCode) {
             if (configuration.EdnsOptions?.Options == null) return false;

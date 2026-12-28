@@ -34,7 +34,7 @@ public class DnsDesignatedResolverCapabilityTests {
         Task reply = Task.Run(async () => {
             UdpReceiveResult query = await TestUtilities.ReceiveUdpAsync(server.Client);
             Assert.True(DnsWireMessageParser.TryParseQuestion(query.Buffer, 0, out DnsWireQuestionInfo question));
-            Assert.Equal("_dns.resolver.arpa", question.Name.TrimEnd('.'));
+            Assert.Equal("_dns.resolver.arpa", question.Name.TrimEnd('.'), ignoreCase: true);
             byte[] response = DnsDiscoveryTestWire.Response(query.Buffer,
                 DnsDiscoveryTestWire.Svcb("_dns.resolver.arpa", 1, "resolver.example", "h3", 443, "/q{?dns}", AlternateAddress));
             await server.SendAsync(response, response.Length, query.RemoteEndPoint);

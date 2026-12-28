@@ -7,6 +7,7 @@ namespace DnsClientX {
     internal static class SocketBinding {
         // SO_RANDOMIZE_PORT from ws2def.h, which SocketOptionName does not list.
         private const SocketOptionName RandomizePort = (SocketOptionName)0x3005;
+        private const int MaximumPortAttempts = 5;
 
         /// <summary>
         /// Opens a socket for one UDP query. Each query needs its own unpredictable source port, because a forged
@@ -23,11 +24,29 @@ namespace DnsClientX {
                         // A Windows version without the option still gives every query its own port.
                     }
                 }
-                Bind(client.Client, localEndPoint, family);
+                RetryPortSelection(() => Bind(client.Client, localEndPoint, family));
                 return client;
             } catch {
                 client.Dispose();
                 throw;
+            }
+        }
+
+        /// <summary>Connects a UDP socket. The system picks its source port here, unless it is already bound.</summary>
+        internal static void ConnectUdp(UdpClient client, IPEndPoint server) => RetryPortSelection(() => client.Connect(server));
+
+        /// <summary>
+        /// Repeats a step that picks a random port. On Windows it sometimes fails with WSAENOBUFS although ports are
+        /// free, and works when it is repeated at once.
+        /// </summary>
+        internal static void RetryPortSelection(Action pickPort) {
+            for (int attempt = 1; ; attempt++) {
+                try {
+                    pickPort();
+                    return;
+                } catch (SocketException ex) when (ex.SocketErrorCode == SocketError.NoBufferSpaceAvailable && attempt < MaximumPortAttempts) {
+                    // Try again with the next random port.
+                }
             }
         }
 

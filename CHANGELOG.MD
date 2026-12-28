@@ -35,14 +35,22 @@
 - Dynamic updates send quoted TXT and CAA values without the quotes and escapes, and keep separate TXT strings separate. To delete or expect a record that an earlier version stored with its quotes, escape them: `"\"text\""`.
 - DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
 - The first value of a repeated DNS-SD TXT key is used.
+- `DnsWireMessageParser.TryParseEdns` reads messages whose names have more than 50 labels.
 
 ### Security
 
+- UDP lookups send DNS cookies (RFC 7873, RFC 9018), ignore replies with a different client cookie and retry after `BADCOOKIE`. `Configuration.UseDnsCookies` turns them off.
+- UDP lookups send the name in random upper and lower case (DNS 0x20) and check that a reply without the right cookie repeats it. Responses keep the requested spelling. `Configuration.RandomizeQueryNameCase` turns it off.
+- Servers that cannot handle a cookie, EDNS or the name case still work. A second query confirms it, and the protection is left out for 15 minutes. The query without EDNS is also sent when the timeout is shorter than one second.
+- Wire-format queries over TLS, HTTPS and gRPC are padded to a multiple of 128 bytes (RFC 8467), as DNS over QUIC queries already were. `Configuration.PadEncryptedQueries` turns it off.
 - Every UDP query opens its own socket, and the operating system picks the source port unless `LocalEndPoint` sets a fixed one. Windows picks consecutive ports by default, so the client asks it for random ones. A Windows version without that option keeps consecutive ports. Before, sequential lookups shared one port, which made forged replies easier.
 - Resolving from the root servers stops after 200 queries, 800 more for DNSSEC validation, or 15 times the timeout (30 seconds by default). These limits apply to each attempt; an attempt that reaches one is not retried. Resends and the TCP fallback of a query are not counted separately. At most five name servers without addresses are looked up per referral, three with an address are enough, and such lookups nest at most five deep (CVE-2020-12662).
 
 ### Changed behavior
 
+- The default EDNS UDP size is 1232 bytes instead of 4096, in `Configuration`, `EdnsOptions` and `DnsMessageOptions`. Larger answers are truncated and use TCP. Where TCP port 53 is blocked or `UseTcpFallback` is off, set `UdpBufferSize` to keep the old size.
+- UDP lookups, and wire-format lookups over TLS, HTTPS and gRPC, include an EDNS record by default, so `Additional` can contain the server's `OPT` record. `EdnsOptions { EnableEdns = false }` leaves it out. Messages sent with `DnsWireQueryClient` get no cookie, padding or random case.
+- `DnsResponseCode` values from `BadSignature` to `BadCookie` were one too high and now match the assigned numbers, 16 to 23. `BadCookie` was reported as `BadTruncation`. Rebuild code that uses these names.
 - A DNS over HTTPS lookup that times out with `retryOnTransient: false` returns a failed response with `ErrorCode` set to `Timeout`, as UDP and TCP lookups do. Before, it threw `TaskCanceledException`. Canceling through the caller's token still throws.
 - `QueryDns` and `QueryDnsStreaming` return a failed response for a name that could not be resolved when the request has several names or types. Before, the exception discarded every answer. A request with one name and type still throws.
 

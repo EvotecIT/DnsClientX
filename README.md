@@ -1282,6 +1282,29 @@ Console.WriteLine($"{result.Response.WireMessageLength} response bytes");
 
 `DnsWireQueryClient` validates the source peer, transaction ID, QR/opcode, and echoed question before returning. It preserves the exact request/response bytes for protocol diagnostics while avoiding a second DNS transport implementation in consumers.
 
+It sends the message as given. The cookies, random name case and padding described below apply only to `ClientX` lookups.
+
+#### Protection against forged replies
+
+UDP lookups through `ClientX` are protected by default:
+
+- **DNS cookies** (RFC 7873, RFC 9018): each query carries a random cookie for that server, and a reply with a different one is ignored. The server's own cookie is remembered for the process, and `BADCOOKIE` is retried with the new cookie, then over TCP.
+- **Random name case** (DNS 0x20): `example.com` may be sent as `eXAmPlE.cOm`, and a reply without the right cookie has to repeat it. Responses show the name as you wrote it.
+
+Servers that reject or drop EDNS, stop sending cookies or change the case of names still work. The first lookups can take one more query. When that confirms it, the client leaves that protection out for the next 15 minutes.
+
+Queries over TLS, HTTPS (wire format), gRPC and QUIC are padded to a multiple of 128 bytes (RFC 8467), so their length says less about the name. The default EDNS UDP size is 1232 bytes, which avoids IP fragmentation. Larger answers use TCP. Where TCP port 53 is blocked or `UseTcpFallback` is off, set a larger `UdpBufferSize` to receive them over UDP.
+
+```csharp
+using var client = new ClientX("192.0.2.53", DnsRequestFormat.DnsOverUDP);
+client.EndpointConfiguration.UseDnsCookies = false;
+client.EndpointConfiguration.RandomizeQueryNameCase = false;
+client.EndpointConfiguration.PadEncryptedQueries = false; // DNS over QUIC always pads
+client.EndpointConfiguration.UdpBufferSize = 4096;
+```
+
+`EdnsOptions` with a `Cookie` or `PaddingLength` sends those values instead. `EdnsOptions { EnableEdns = false }` turns off automatic cookies and padding.
+
 #### Root Server Queries
 ```csharp
 var response = await ClientX.QueryDns("google.com", DnsRecordType.A,

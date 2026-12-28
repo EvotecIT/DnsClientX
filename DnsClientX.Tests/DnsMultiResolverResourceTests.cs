@@ -91,7 +91,7 @@ namespace DnsClientX.Tests {
             byte[] query = await udpTask;
 
             Assert.Equal(DnsResponseCode.NoError, response.Status);
-            Assert.Equal(0, GetAdditionalCount(query));
+            Assert.Equal(0u, TestUtilities.ReadOptFlags(query));
         }
 
         /// <summary>

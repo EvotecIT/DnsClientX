@@ -28,6 +28,10 @@ namespace DnsClientX {
             Append(builder, configuration.MulticastInterfaceIndex?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty);
             Append(builder, configuration.PreferredAddressFamily?.ToString() ?? string.Empty);
             Append(builder, configuration.UseTcpFallback ? "tcp-fallback" : "no-tcp-fallback");
+            // A client with these protections must not reuse an answer that was fetched without them.
+            Append(builder, configuration.UseDnsCookies ? "cookies" : "no-cookies");
+            Append(builder, configuration.RandomizeQueryNameCase ? "random-case" : "fixed-case");
+            Append(builder, configuration.PadEncryptedQueries ? "padded" : "not-padded");
             Append(builder, configuration.IterativeMaxHops.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Append(builder, configuration.EnableQNameMinimization ? "qname-minimized" : "full-qname");
             Append(builder, configuration.Rfc5011TrustAnchorStorePath ?? string.Empty);
