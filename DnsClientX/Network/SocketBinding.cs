@@ -13,27 +13,28 @@ namespace DnsClientX {
         /// Opens a socket for one UDP query. Each query needs its own unpredictable source port, because a forged
         /// reply has to guess the port as well as the transaction ID (RFC 5452).
         /// </summary>
-        internal static UdpClient CreateUdpClient(AddressFamily family, IPEndPoint? localEndPoint = null) {
-            var client = new UdpClient(family);
+        /// <remarks>Not a <see cref="UdpClient"/>, because each of those allocates a buffer of 64 KB.</remarks>
+        internal static Socket CreateUdpSocket(AddressFamily family, IPEndPoint? localEndPoint = null) {
+            var socket = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
             try {
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
                     // Windows otherwise hands out the next port in sequence. Other systems pick a random one.
                     try {
-                        client.Client.SetSocketOption(SocketOptionLevel.Socket, RandomizePort, 1);
+                        socket.SetSocketOption(SocketOptionLevel.Socket, RandomizePort, 1);
                     } catch (SocketException) {
                         // A Windows version without the option still gives every query its own port.
                     }
                 }
-                RetryPortSelection(() => Bind(client.Client, localEndPoint, family));
-                return client;
+                RetryPortSelection(() => Bind(socket, localEndPoint, family));
+                return socket;
             } catch {
-                client.Dispose();
+                socket.Dispose();
                 throw;
             }
         }
 
         /// <summary>Connects a UDP socket. The system picks its source port here, unless it is already bound.</summary>
-        internal static void ConnectUdp(UdpClient client, IPEndPoint server) => RetryPortSelection(() => client.Connect(server));
+        internal static void ConnectUdp(Socket socket, IPEndPoint server) => RetryPortSelection(() => socket.Connect(server));
 
         /// <summary>
         /// Repeats a step that picks a random port. On Windows it sometimes fails with WSAENOBUFS although ports are

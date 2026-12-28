@@ -36,9 +36,9 @@ internal static class DnsUdpProtectedExchange {
         int timeout = configuration.TimeOut;
         // Each repetition gives something up for this lookup or uses the one retry after BADCOOKIE, so this ends.
         while (true) {
-            using UdpClient client = SocketBinding.CreateUdpClient(server.AddressFamily, configuration.LocalEndPoint);
-            SocketBinding.ConnectUdp(client, new IPEndPoint(server, port));
-            DnsUdpServerState state = DnsUdpServerState.Get(((IPEndPoint)client.Client.LocalEndPoint!).Address, server, port);
+            using Socket socket = SocketBinding.CreateUdpSocket(server.AddressFamily, configuration.LocalEndPoint);
+            SocketBinding.ConnectUdp(socket, new IPEndPoint(server, port));
+            DnsUdpServerState state = DnsUdpServerState.Get(((IPEndPoint)socket.LocalEndPoint!).Address, server, port);
 
             DnsMessage plain = build(null, null);
             byte[] plainBytes = plain.SerializeDnsWireFormat();
@@ -68,7 +68,7 @@ internal static class DnsUdpProtectedExchange {
 
             DnsUdpExchangeResult result;
             try {
-                result = await DnsWireResolveUdp.ExchangeAsync(client, sent, repeated, timeout, Judge, cancellationToken).ConfigureAwait(false);
+                result = await DnsWireResolveUdp.ExchangeAsync(socket, sent, repeated, timeout, Judge, cancellationToken).ConfigureAwait(false);
             } catch (TimeoutException) when (cookie is { Server: not null }) {
                 // The way to the server may drop cookies now. Repeating this query without one would give up the
                 // protection after every lost packet, so the next query starts over as the first one to this server.
