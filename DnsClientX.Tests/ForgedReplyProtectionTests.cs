@@ -205,13 +205,15 @@ public class ForgedReplyProtectionTests {
     }
 
     /// <summary>An error without a question is reported, but it does not show that the server stopped using cookies.</summary>
-    [Fact]
-    public async Task ErrorWithoutQuestionDoesNotMakeCookiesOptional() {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)] // Claims to have a question.
+    public async Task ErrorWithoutQuestionDoesNotTurnProtectionsOff(byte questionCount) {
         int queries = 0;
         using var server = new Server((query, send) => {
             int number = Interlocked.Increment(ref queries);
             if (number is 2 or 3) {
-                send(new byte[] { query[0], query[1], 0x81, 0x82, 0, 0, 0, 0, 0, 0, 0, 0 });
+                send(new byte[] { query[0], query[1], 0x81, 0x82, 0, questionCount, 0, 0, 0, 0, 0, 0 });
                 return;
             }
             if (number == 4) {
@@ -226,6 +228,7 @@ public class ForgedReplyProtectionTests {
         Assert.Equal(3, server.Received.Count);
         await AssertGenuine(server);
         Assert.Equal(4, server.Received.Count);
+        Assert.All(server.Received, query => Assert.NotEqual(Name, QueryName(query)));
     }
 
     /// <summary>An error reply turns cookies off only when the query without one gets an answer.</summary>

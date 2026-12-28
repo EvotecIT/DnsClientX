@@ -57,7 +57,8 @@ internal static class DnsUdpProtectedExchange {
                 DnsQueryNameCase.Randomize(sent);
             }
             if (cookie is { Server: null }) {
-                // Some servers and middleboxes drop queries with EDNS or with a cookie, so the repeated query has none.
+                // Some servers and middleboxes drop queries with EDNS or with a cookie, so the repeated query has
+                // only the EDNS settings of the caller, if there are any.
                 repeated = (byte[])plainBytes.Clone();
                 DnsQueryNameCase.Copy(sent, repeated);
             }
@@ -98,14 +99,15 @@ internal static class DnsUdpProtectedExchange {
                 bool badCookie = cookie != null && IsBadCookie(reply);
                 if (!badCookie || sawBadCookie) {
                     // A second reply, to a new ID and port, showed the same. Later lookups leave the protection out.
-                    // Without a question, a reply does not show that it belongs to this query.
-                    if (caseOptional && ChangesCase(reply)) {
+                    // That takes a complete reply with our question. Any other is returned, but proves nothing about the server.
+                    bool confirms = !DnsWireResolveUdp.IsTruncated(reply) && DnsWireMessageParser.TryParseQuestion(reply, 0, out _);
+                    if (confirms && caseOptional && ChangesCase(reply)) {
                         state.StopRandomizingCase();
                     }
-                    if (cookieOptional && cookie != null && replyCookie == null && HasQuestion(reply) && !DnsWireResolveUdp.IsTruncated(reply)) {
+                    if (confirms && cookieOptional && cookie != null && replyCookie == null) {
                         state.MakeCookieOptional(cookie);
                     }
-                    if (rejectedCookie != null && HasQuestion(reply) && !RejectsCookies(reply)) {
+                    if (confirms && rejectedCookie != null && !RejectsCookies(reply)) {
                         state.StopCookies(rejectedCookie);
                     }
                     if (randomized) {
@@ -124,7 +126,7 @@ internal static class DnsUdpProtectedExchange {
                 }
             }
 
-            bool ChangesCase(byte[] datagram) => randomized && HasQuestion(datagram)
+            bool ChangesCase(byte[] datagram) => randomized && (datagram[4] != 0 || datagram[5] != 0)
                 && !DnsQueryNameCase.IsRepeated(sent, datagram);
 
             DnsUdpReplyVerdict Judge(byte[] datagram) {
@@ -154,8 +156,6 @@ internal static class DnsUdpProtectedExchange {
 
     private static byte[]? ReadCookie(byte[] message) =>
         DnsWireMessageParser.TryReadEdnsOption(message, CookieOption.OptionCode, out byte[]? cookie) ? cookie : null;
-
-    private static bool HasQuestion(byte[] message) => message[4] != 0 || message[5] != 0;
 
     // Servers without EDNS answer FORMERR or NOTIMP (RFC 6891 section 7).
     private static bool RejectsCookies(byte[] reply) =>
