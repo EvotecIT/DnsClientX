@@ -4,7 +4,7 @@
     <AssemblyName>DnsClientX.Cli</AssemblyName>
     <AssemblyTitle>DnsClientX CLI</AssemblyTitle>
     <Title>DnsClientX Command Line Interface</Title>
-    <Description>Command-line interface for DnsClientX DNS library. Provides quick DNS queries, resolver benchmarking, and scripting capabilities including modern DoH3 and DoQ flows on .NET 8+.</Description>
+    <Description>Command-line interface for DnsClientX DNS library. Provides quick DNS queries, resolver benchmarking, and scripting capabilities including modern DoH3 and DoQ flows on .NET 10+.</Description>
     <VersionPrefix>2.3.4</VersionPrefix>
     <AssemblyVersion>2.3.4</AssemblyVersion>
     <FileVersion>2.3.4</FileVersion>
@@ -12,10 +12,10 @@
     <Authors>Przemyslaw Klys</Authors>
     <Copyright>(c) 2011 - 2025 Przemyslaw Klys @ Evotec. All rights reserved.</Copyright>
     <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`Windows`))' ">
-      net472;net8.0;net10.0
+      net472;net10.0
     </TargetFrameworks>
     <TargetFrameworks Condition=" '$([MSBuild]::IsOsPlatform(`OSX`))'  Or '$([MSBuild]::IsOsPlatform(`Linux`))' ">
-      net8.0;net10.0
+      net10.0
     </TargetFrameworks>
     <LangVersion>Latest</LangVersion>
     <Nullable>enable</Nullable>

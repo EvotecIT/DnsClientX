@@ -91,7 +91,7 @@ namespace DnsClientX {
             }
 
             try {
-                return ComputeKeyTag(flags, protocol, algorithm, Convert.FromBase64String(parts[3]));
+                return ComputeKeyTag(flags, protocol, algorithm, Base64Text.Decode(parts[3]));
             } catch (FormatException) {
                 return 0;
             }
@@ -394,7 +394,7 @@ namespace DnsClientX {
             }
             string keyBase64 = string.Concat(parts.Skip(3));
             try {
-                publicKey = Convert.FromBase64String(keyBase64);
+                publicKey = Base64Text.Decode(keyBase64);
             } catch {
                 return false;
             }
@@ -450,7 +450,7 @@ namespace DnsClientX {
             string signerName = parts[7];
             string sigBase64 = string.Concat(parts.Skip(8));
             try {
-                byte[] sig = Convert.FromBase64String(sigBase64);
+                byte[] sig = Base64Text.Decode(sigBase64);
                 record = new RrsigRecord(answer.Name, typeCovered, alg, labels, originalTtl, UnixToDateTime(expirationUnix), UnixToDateTime(inceptionUnix), keyTag, signerName, sig);
                 return true;
             } catch {

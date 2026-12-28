@@ -107,7 +107,7 @@ namespace DnsClientX {
                 return new DnsZoneTransferConnection(tcpClient, sslStream);
 #else
                 throw new PlatformNotSupportedException(
-                    "RFC 9103 XFR-over-TLS requires the net8.0 or newer target for TLS 1.3 and 'dot' ALPN enforcement.");
+                    "RFC 9103 XFR-over-TLS requires the net10.0 or newer target for TLS 1.3 and 'dot' ALPN enforcement.");
 #endif
             } catch {
                 tcpClient.Dispose();

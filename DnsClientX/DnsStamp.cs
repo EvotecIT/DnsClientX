@@ -415,7 +415,7 @@ namespace DnsClientX {
         private static byte[] DecodeBase64Url(string value) {
             string base64 = value.Replace('-', '+').Replace('_', '/');
             base64 = base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '=');
-            return Convert.FromBase64String(base64);
+            return Base64Text.Decode(base64);
         }
 
         private static string EncodeBase64Url(byte[] value) {

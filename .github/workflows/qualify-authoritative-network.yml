@@ -22,14 +22,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        framework: [net8.0, net10.0]
+        framework: [net10.0]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.x
-            10.x
+          dotnet-version: 10.x
       - name: Install independent BIND tools on Linux
         if: runner.os == 'Linux'
         run: |
@@ -69,14 +67,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        framework: [net8.0, net10.0]
+        framework: [net10.0]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.x
-            10.x
+          dotnet-version: 10.x
       - name: Install disposable kernel-network lab tools
         run: |
           sudo apt-get update

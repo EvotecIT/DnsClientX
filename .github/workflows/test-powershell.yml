@@ -22,12 +22,10 @@ jobs:
                   persist-credentials: false
             - uses: actions/setup-dotnet@v6
               with:
-                  dotnet-version: |
-                      8.x
-                      10.x
+                  dotnet-version: 10.x
             - name: Install shared builder
               shell: pwsh
-              run: Install-PSResource -Name PSPublishModule -Version '[3.0.151,)' -Repository PSGallery -TrustRepository -Reinstall -Scope CurrentUser -ErrorAction Stop
+              run: Install-PSResource -Name PSPublishModule -Version '[3.0.211,)' -Repository PSGallery -TrustRepository -Reinstall -Scope CurrentUser -ErrorAction Stop
             - name: Build through native module entrypoint
               shell: pwsh
               run: |
@@ -116,7 +114,7 @@ jobs:
 
     test-minimum:
         needs: package
-        name: Minimum PowerShell 7.4.0 package
+        name: Minimum PowerShell 7.6.0 package
         runs-on: ubuntu-latest
         timeout-minutes: 15
         steps:
@@ -130,11 +128,11 @@ jobs:
             - name: Install isolated minimum supported host
               shell: pwsh
               run: |
-                  $root = Join-Path $env:RUNNER_TEMP 'powershell-7.4.0'
+                  $root = Join-Path $env:RUNNER_TEMP 'powershell-7.6.0'
                   New-Item -ItemType Directory -Path $root | Out-Null
-                  $archive = Join-Path $env:RUNNER_TEMP 'powershell-7.4.0.tar.gz'
-                  Invoke-WebRequest https://github.com/PowerShell/PowerShell/releases/download/v7.4.0/powershell-7.4.0-linux-x64.tar.gz -OutFile $archive
-                  if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'AA82C3E9241503B52DB1827E3FD7FC099DA74F828BA032E9B726E50C72B4BEE5') { throw 'PowerShell download hash mismatch.' }
+                  $archive = Join-Path $env:RUNNER_TEMP 'powershell-7.6.0.tar.gz'
+                  Invoke-WebRequest https://github.com/PowerShell/PowerShell/releases/download/v7.6.0/powershell-7.6.0-linux-x64.tar.gz -OutFile $archive
+                  if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '04517472CF57D7F9CBD93897DA9BED467C73CA6063C29D7655EBC20AA1D6023F') { throw 'PowerShell download hash mismatch.' }
                   tar -xzf $archive -C $root
                   if ($LASTEXITCODE) { throw 'PowerShell extraction failed.' }
                   chmod +x "$root/pwsh"
@@ -149,12 +147,12 @@ jobs:
                   Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $root
                   $manifest = @(Get-ChildItem $root -Filter DnsClientX.psd1 -Recurse)
                   if ($manifest.Count -ne 1) { throw 'Expected one packaged module manifest.' }
-                  & "$env:RUNNER_TEMP/powershell-7.4.0/pwsh" -NoProfile -File ./Build/Test-PackagedModule.ps1 -ModulePath $manifest[0].FullName -ResultsPath "$env:RUNNER_TEMP/pester.xml"
+                  & "$env:RUNNER_TEMP/powershell-7.6.0/pwsh" -NoProfile -File ./Build/Test-PackagedModule.ps1 -ModulePath $manifest[0].FullName -ResultsPath "$env:RUNNER_TEMP/pester.xml"
                   if ($LASTEXITCODE) { throw 'Minimum PowerShell contract validation failed.' }
             - uses: actions/upload-artifact@v7
               if: always()
               with:
-                  name: pester-powershell-7.4.0
+                  name: pester-powershell-7.6.0
                   path: ${{ runner.temp }}/pester.xml
 
     package-consumer:
@@ -176,9 +174,7 @@ jobs:
                   path: candidate
             - uses: actions/setup-dotnet@v6
               with:
-                  dotnet-version: |
-                      8.x
-                      10.x
+                  dotnet-version: 10.x
             - name: Consume private candidates with isolated restore
               shell: pwsh
               run: |
@@ -197,7 +193,7 @@ jobs:
                   Copy-Item Build/PackageConsumer/PackageConsumer.csproj.template -Destination $consumer
                   dotnet restore $consumer --configfile (Join-Path $consumerRoot 'NuGet.Config') -p:DnsClientXPackageVersion=$version -p:DnsClientXEdDsaPackageVersion=$providerVersion
                   if ($LASTEXITCODE) { throw 'Packed consumer restore failed.' }
-                  foreach ($framework in @('net8.0', 'net10.0')) {
+                  foreach ($framework in @('net10.0')) {
                       dotnet run --project $consumer --framework $framework --no-restore -p:DnsClientXPackageVersion=$version -p:DnsClientXEdDsaPackageVersion=$providerVersion
                       if ($LASTEXITCODE) { throw "Packed consumer failed on $framework." }
                   }

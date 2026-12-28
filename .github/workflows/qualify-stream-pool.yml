@@ -18,14 +18,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        framework: [net472, net8.0, net10.0]
+        framework: [net472, net10.0]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.x
-            10.x
+          dotnet-version: 10.x
       - name: Build selected runtime
         run: dotnet build DnsClientX.Tests/DnsClientX.Tests.csproj -c Release -p:TargetFrameworks=${{ matrix.framework }}
       - name: Repeat cancellation and replacement contracts

@@ -6,7 +6,7 @@ DnsClientX core remains dependency-free. DNSCrypt v2 and Oblivious DoH are crypt
 
 The first optional package should target modern .NET only and implement the DNSCrypt v2 X25519-XChaCha20-Poly1305 construction. The package should reference DnsClientX plus [NSec.Cryptography](https://nsec.rocks/), which supplies maintained libsodium-backed X25519, Ed25519, and XChaCha20-Poly1305 primitives under the MIT license.
 
-Because the current NSec 26.4.0 package targets .NET 9 or later while DnsClientX also supports .NET 8, a multi-target package should use NSec 25.4.0 for `net8.0` and NSec 26.4.0 for `net10.0`, or wait until a current NSec release again covers both targets. The package must not copy or reimplement those primitives.
+The current NSec 26.4.0 package targets .NET 9 or later, so it covers the `net10.0` target. The package must not copy or reimplement those primitives.
 
 The initial supported contract should include:
 

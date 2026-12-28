@@ -19,7 +19,7 @@ if (Test-Path -LiteralPath $OutputRoot) { throw 'Use a fresh task-owned output d
 if (!$StageFromCache -and !$IsWindows) { throw 'Native Framework execution requires Windows. Use StageFromCache for copy proof only.' }
 $assets = Get-Content -LiteralPath $AssetsFile -Raw | ConvertFrom-Json
 $target = @($assets.targets.PSObject.Properties | Where-Object { $_.Name -match '^(net472|\.NETFramework,Version=v4\.7\.2)$' })[0]
-if (!$target -and $StageFromCache) { $target = @($assets.targets.PSObject.Properties | Where-Object { $_.Name -match '^(net8\.0|\.NETCoreApp,Version=v8\.0)$' })[0] }
+if (!$target -and $StageFromCache) { $target = @($assets.targets.PSObject.Properties | Where-Object { $_.Name -match '^(net10\.0|\.NETCoreApp,Version=v10\.0)$' })[0] }
 if (!$target) { throw 'The resolved package graph does not contain the required consumer target.' }
 $packages = @($target.Value.PSObject.Properties | Where-Object { $_.Value.type -eq 'package' })
 $provider = @($packages | Where-Object { $_.Name -like 'DnsClientX.DnsCrypt/*' })[0]

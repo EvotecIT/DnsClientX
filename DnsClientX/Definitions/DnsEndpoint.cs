@@ -109,12 +109,12 @@ namespace DnsClientX {
         /// <summary>
         /// Quad9's DNS-over-HTTP/3 endpoint.
         /// </summary>
-        [Description("Quad9's DNS-over-HTTP/3 endpoint (available in the core package on .NET 8 and later).")]
+        [Description("Quad9's DNS-over-HTTP/3 endpoint (available in the core package on .NET 10 and later).")]
         Quad9Http3,
         /// <summary>
         /// Quad9's DNS-over-QUIC endpoint.
         /// </summary>
-        [Description("Quad9's DNS-over-QUIC endpoint (available in the core package on .NET 8 and later when QUIC is supported).")]
+        [Description("Quad9's DNS-over-QUIC endpoint (available in the core package on .NET 10 and later when QUIC is supported).")]
         Quad9Quic,
         /// <summary>
         /// Reserved legacy value. Google Public DNS does not publish a DNS-over-QUIC endpoint.

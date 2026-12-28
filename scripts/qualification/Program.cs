@@ -2,9 +2,6 @@ using DnsClientX;
 using System.Net.Quic;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-#if NET8_0
-[assembly: System.Runtime.Versioning.RequiresPreviewFeatures]
-#endif
 
 var rows = new List<object>();
 int failures = 0;

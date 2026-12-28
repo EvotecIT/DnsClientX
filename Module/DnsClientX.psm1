@@ -11,20 +11,7 @@ $AssemblyFolders = Get-ChildItem -Path $PSScriptRoot\bin\Debug\net472 -File -Err
 $Development = $true
 $DevelopmentPath = "$PSScriptRoot\..\DnsClientX.PowerShell\bin\Debug"
 $DevelopmentFolderDefault = "net472"
-$PreferredDevelopmentCoreFolders = @(
-    # Prefer the PowerShell-compatible build before newer TFMs.
-    "net8.0"
-    "net10.0"
-)
-$DevelopmentFolderCore = foreach ($Folder in $PreferredDevelopmentCoreFolders) {
-    if (Test-Path -Path "$DevelopmentPath\$Folder\DnsClientX.PowerShell.dll") {
-        $Folder
-        break
-    }
-}
-if (-not $DevelopmentFolderCore) {
-    $DevelopmentFolderCore = $PreferredDevelopmentCoreFolders[0]
-}
+$DevelopmentFolderCore = "net10.0"
 $BinaryModules = @(
     "DnsClientX.PowerShell.dll"
 )

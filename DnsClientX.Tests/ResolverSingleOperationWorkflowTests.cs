@@ -236,7 +236,7 @@ namespace DnsClientX.Tests {
             Assert.Equal(DnsResponseCode.NotImplemented, result.Response.Status);
             Assert.Equal(DnsRequestFormat.DnsOverHttp3, result.RequestFormat);
             Assert.Empty(result.AuditTrail);
-            Assert.Contains("net8+", result.Response.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("net10+", result.Response.Error, StringComparison.OrdinalIgnoreCase);
         }
 #endif
     }

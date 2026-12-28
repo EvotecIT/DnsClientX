@@ -1,0 +1,79 @@
+name: Test on the next .NET runtime
+
+# Runs the net10.0 test build on .NET 11 by rolling it forward, so behaviour changes in the
+# newer runtime show up before consumers upgrade. The packages keep targeting net10.0.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'Website/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**.md', 'Website/**']
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: .NET runtime channel to run the net10.0 tests on
+        required: true
+        default: '11.0'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Next runtime (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      CHANNEL: ${{ inputs.channel || '11.0' }}
+      DNSCLIENTX_REQUIRE_QUIC: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.x
+      - name: Install Linux QUIC platform runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libmsquic
+      - name: Install the newer runtime on its own
+        shell: pwsh
+        run: |
+          # The tests host ASP.NET Core servers; this runtime includes the base one.
+          $target = Join-Path $env:RUNNER_TEMP 'dotnet-next'
+          if ($IsWindows) {
+              Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
+              & "$env:RUNNER_TEMP/dotnet-install.ps1" -Runtime aspnetcore -Channel $env:CHANNEL -InstallDir $target -NoPath
+          } else {
+              Invoke-WebRequest https://dot.net/v1/dotnet-install.sh -OutFile "$env:RUNNER_TEMP/dotnet-install.sh"
+              bash "$env:RUNNER_TEMP/dotnet-install.sh" --runtime aspnetcore --channel $env:CHANNEL --install-dir $target --no-path
+              if ($LASTEXITCODE) { throw 'Installing the runtime failed.' }
+          }
+      - name: Build the tests for net10.0
+        run: dotnet build DnsClientX.Tests/DnsClientX.Tests.csproj --configuration Release --framework net10.0
+      - name: Run the tests on the newer runtime
+        shell: pwsh
+        run: |
+          # This directory holds only the newer runtime, so the tests cannot fall back to .NET 10.
+          $sdk = (dotnet --list-sdks | Where-Object { $_ -like "$(dotnet --version) *" }) -replace '^\S+ \[(.+)\]$', '$1'
+          $console = Join-Path $sdk "$(dotnet --version)/vstest.console.dll"
+          $env:DOTNET_ROOT = Join-Path $env:RUNNER_TEMP 'dotnet-next'
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          & "$env:DOTNET_ROOT/dotnet" --list-runtimes
+          & "$env:DOTNET_ROOT/dotnet" $console DnsClientX.Tests/bin/Release/net10.0/DnsClientX.Tests.dll --logger:trx --logger:"console;verbosity=minimal" --ResultsDirectory:TestResults --Blame:"CollectHangDump;DumpType=none;TestTimeout=60000"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: next-runtime-${{ matrix.os }}
+          path: TestResults/**/*.trx
+          if-no-files-found: warn

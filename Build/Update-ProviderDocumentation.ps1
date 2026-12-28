@@ -10,7 +10,7 @@ param(
     [switch] $Check
 )
 $ErrorActionPreference = 'Stop'
-if (-not $AssemblyPath) { $AssemblyPath = Join-Path $PSScriptRoot '../DnsClientX/bin/Release/net8.0/DnsClientX.dll' }
+if (-not $AssemblyPath) { $AssemblyPath = Join-Path $PSScriptRoot '../DnsClientX/bin/Release/net10.0/DnsClientX.dll' }
 if (-not $ReadmePath) { $ReadmePath = Join-Path $PSScriptRoot '../README.md' }
 if (-not $JsonPath) { $JsonPath = Join-Path $PSScriptRoot '../Assets/Data/provider-profiles.json' }
 [void][Reflection.Assembly]::LoadFrom([IO.Path]::GetFullPath($AssemblyPath))

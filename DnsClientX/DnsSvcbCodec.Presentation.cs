@@ -69,7 +69,7 @@ internal static partial class DnsSvcbCodec {
                     return address.GetAddressBytes();
                 }).ToArray();
             case 5:
-                return Convert.FromBase64String(text);
+                return Base64Text.Decode(text);
             case 9:
                 return EncodeGroups(text);
             case 12:

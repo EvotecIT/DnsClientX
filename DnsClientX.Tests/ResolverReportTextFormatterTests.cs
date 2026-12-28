@@ -347,7 +347,7 @@ namespace DnsClientX.Tests {
                 validateDnsSec: false,
                 FormatDuration);
 
-            Assert.Contains("  Runtime transport support: DNS over HTTP/3 is supported in the core package on net8+ and is unavailable on this runtime.", explainLines);
+            Assert.Contains("  Runtime transport support: DNS over HTTP/3 is supported in the core package on net10+ and is unavailable on this runtime.", explainLines);
         }
 #endif
 
