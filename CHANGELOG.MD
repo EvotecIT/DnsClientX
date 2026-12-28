@@ -28,6 +28,7 @@
 
 - `ClientX.MaxStaleAge` allows an expired answer when no server can be reached. It is off by default, and such a response has `ResponseSource` set to `StaleCache`.
 - `ClientX.RefreshCacheEarly` looks up answers in frequent use again before they expire. It is off by default.
+- DNS over HTTPS with POST returns a failed response when it cannot connect, as GET does, instead of throwing `HttpRequestException`. Both are retried, also on .NET Framework.
 
 ### Requests with several names
 
