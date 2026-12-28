@@ -156,6 +156,71 @@ namespace DnsClientX.Tests {
             Assert.Contains("limit of name-server lookups for example.com", response.Error, StringComparison.Ordinal);
         }
 
+        /// <summary>A server without a known address is looked up when the three servers with one all fail.</summary>
+        [Fact]
+        public async Task ResolveFromRoot_LooksUpPassedOverServersWhenTheOthersFail() {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+            int finalQueries = 0;
+            Task responder = Task.Run(async () => {
+                while (true) {
+                    UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
+                    (string name, DnsRecordType type) = ReadQuestion(received.Buffer);
+                    byte[] response = name switch {
+                        "ns4.test" when type == DnsRecordType.A => Address(received.Buffer, name, new byte[] { 127, 0, 0, 1 }),
+                        "ns4.test" => NoData(received.Buffer, "test"),
+                        _ when ++finalQueries == 1 => ReferralWithDeadGlue(received.Buffer, "example.com",
+                            new[] { "ns1.test", "ns2.test", "ns3.test" }, "ns4.test"),
+                        _ => Address(received.Buffer, name, new byte[] { 192, 0, 2, 80 })
+                    };
+                    await SendAsync(server, response, received.RemoteEndPoint, timeout.Token);
+                }
+            }, timeout.Token);
+
+            using var client = new ClientX();
+            client.EndpointConfiguration.EnableQNameMinimization = false;
+            client.EndpointConfiguration.TimeOut = 1000;
+            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+                new[] { "127.0.0.1" }, maxHops: 10, port: port, cancellationToken: timeout.Token);
+
+            Assert.Equal("192.0.2.80", Assert.Single(response.Answers).DataRaw);
+            timeout.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => responder);
+        }
+
+        /// <summary>A name server whose own servers failed while others were left out counts as limited, not as missing.</summary>
+        [Fact]
+        public async Task ResolveFromRoot_ReportsServersLeftOutOfANestedLookup() {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+            var seen = new HashSet<(string, DnsRecordType)>();
+            Task responder = Task.Run(async () => {
+                while (true) {
+                    UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
+                    (string name, DnsRecordType type) = ReadQuestion(received.Buffer);
+                    byte[] response = name switch {
+                        "www.example.com" => ReferralWithoutGlue(received.Buffer, "example.com", "ns.a.test"),
+                        "ns.a.test" when seen.Add((name, type)) => ReferralWithGlueForFirst(received.Buffer, "a.test",
+                            "ns0.test", "ns1.test", "ns2.test", "ns3.test", "ns4.test", "ns5.test", "ns6.test"),
+                        "ns.a.test" => Refused(received.Buffer),
+                        _ => NoData(received.Buffer, "test")
+                    };
+                    await SendAsync(server, response, received.RemoteEndPoint, timeout.Token);
+                }
+            }, timeout.Token);
+
+            using var client = new ClientX();
+            client.EndpointConfiguration.EnableQNameMinimization = false;
+            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+                new[] { "127.0.0.1" }, maxHops: 10, port: port, cancellationToken: timeout.Token);
+
+            Assert.Contains("limit of name-server lookups for example.com", response.Error, StringComparison.Ordinal);
+            timeout.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => responder);
+        }
+
         /// <summary>Servers that never answer cannot hold one lookup longer than its time limit.</summary>
         [Fact]
         public async Task ResolveFromRoot_BoundsTotalTime() {
@@ -279,6 +344,33 @@ namespace DnsClientX.Tests {
             using var output = HeaderAndQuestion(query, flags: 0x8000, answers: 0, authorities: 1, additional: 1);
             Resource(output, zone, DnsRecordType.NS, Name(nameServer));
             Resource(output, nameServer, DnsRecordType.A, new byte[] { 127, 0, 0, 1 });
+            return output.ToArray();
+        }
+
+        private static byte[] ReferralWithDeadGlue(byte[] query, string zone, string[] deadServers, string serverWithoutGlue) {
+            using var output = HeaderAndQuestion(query, flags: 0x8000, answers: 0,
+                authorities: checked((ushort)(deadServers.Length + 1)), additional: checked((ushort)deadServers.Length));
+            foreach (string nameServer in deadServers.Append(serverWithoutGlue)) {
+                Resource(output, zone, DnsRecordType.NS, Name(nameServer));
+            }
+            foreach (string nameServer in deadServers) {
+                Resource(output, nameServer, DnsRecordType.A, new byte[] { 192, 0, 2, 1 });
+            }
+            return output.ToArray();
+        }
+
+        private static byte[] ReferralWithGlueForFirst(byte[] query, string zone, params string[] nameServers) {
+            using var output = HeaderAndQuestion(query, flags: 0x8000, answers: 0,
+                authorities: checked((ushort)nameServers.Length), additional: 1);
+            foreach (string nameServer in nameServers) {
+                Resource(output, zone, DnsRecordType.NS, Name(nameServer));
+            }
+            Resource(output, nameServers[0], DnsRecordType.A, new byte[] { 127, 0, 0, 1 });
+            return output.ToArray();
+        }
+
+        private static byte[] Refused(byte[] query) {
+            using var output = HeaderAndQuestion(query, flags: 0x8005, answers: 0, authorities: 0, additional: 0);
             return output.ToArray();
         }
 

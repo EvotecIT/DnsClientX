@@ -280,6 +280,8 @@ namespace DnsClientX {
                 string currentBailiwick = ".";
                 DnsResponse? lastResponse = null;
                 bool rejectedNonAuthoritativeTerminal = false;
+                bool lookupsLimited = false;
+                Referral? referralWithMoreServers = null;
                 while (state.Hops < state.MaxHops) {
                     Referral? referral = null;
                     bool advancedMinimization = false;
@@ -377,7 +379,21 @@ namespace DnsClientX {
 
                     if (advancedMinimization) continue;
 
+                    if (referral == null && referralWithMoreServers != null) {
+                        // The servers with known addresses all failed, so look up the ones that were passed over.
+                        (string[] allServers, bool limited, _) = await ResolveReferralServers(
+                            referralWithMoreServers, state, includeAll: true, cancellationToken).ConfigureAwait(false);
+                        referralWithMoreServers = null;
+                        lookupsLimited |= limited;
+                        string[] moreServers = allServers.Except(currentServers, StringComparer.OrdinalIgnoreCase).ToArray();
+                        if (moreServers.Length > 0) {
+                            currentServers = moreServers;
+                            continue;
+                        }
+                    }
+
                     if (referral == null) {
+                        state.FailedWithServersLeftOut |= lookupsLimited;
                         if (rejectedNonAuthoritativeTerminal) {
                             return CreateRootFailure(name, type,
                                 "Iterative resolution rejected a non-authoritative terminal response.");
@@ -391,7 +407,9 @@ namespace DnsClientX {
                         return referral.Response;
                     }
 
-                    (string[] nextServers, bool lookupsLimited) = await ResolveReferralServers(referral, state, cancellationToken).ConfigureAwait(false);
+                    (string[] nextServers, lookupsLimited, bool moreAvailable) = await ResolveReferralServers(
+                        referral, state, includeAll: false, cancellationToken).ConfigureAwait(false);
+                    referralWithMoreServers = moreAvailable ? referral : null;
                     if (nextServers.Length == 0 && lookupsLimited) {
                         return CreateRootLimitFailure(name, type,
                             $"Iterative resolution found no address within its limit of name-server lookups for {referral.Zone}.");
@@ -403,15 +421,21 @@ namespace DnsClientX {
                     currentBailiwick = referral.Zone;
                 }
 
+                state.FailedWithServersLeftOut |= lookupsLimited;
                 return lastResponse ?? CreateRootFailure(name, type, "The iterative resolution hop limit was reached.");
             } finally {
                 state.ActiveQueries.Remove($"{name}|{type}");
             }
         }
 
-        private async Task<(string[] Addresses, bool Limited)> ResolveReferralServers(
+        /// <summary>
+        /// Finds the addresses of a referral's servers. Servers without a known address are passed over, and reported as
+        /// MoreAvailable, once enough others are usable, unless <paramref name="includeAll"/> is set.
+        /// </summary>
+        private async Task<(string[] Addresses, bool Limited, bool MoreAvailable)> ResolveReferralServers(
             Referral referral,
             RootResolutionState state,
+            bool includeAll,
             CancellationToken cancellationToken) {
             var addresses = new List<string>();
             var nameServersWithGlue = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -427,8 +451,8 @@ namespace DnsClientX {
             }
 
             bool limited = false;
+            bool moreAvailable = false;
             int usableNameServers = nameServersWithGlue.Count;
-            int lookedUpNameServers = 0;
             foreach (string nameServer in referral.NameServers) {
                 if (nameServersWithGlue.Contains(nameServer)) {
                     continue;
@@ -442,15 +466,18 @@ namespace DnsClientX {
                 }
 
                 if (state.NameServerLookupDepth >= MaxNameServerLookupDepth
-                    || usableNameServers >= EnoughNameServersPerReferral
-                    || lookedUpNameServers >= MaxNameServersPerReferral) {
+                    || referral.NameServerLookups >= MaxNameServersPerReferral) {
                     limited = true;
+                    continue;
+                }
+                if (!includeAll && usableNameServers >= EnoughNameServersPerReferral) {
+                    moreAvailable = true;
                     continue;
                 }
                 if (!state.ActiveNameServerLookups.Add(nameServer)) {
                     continue;
                 }
-                lookedUpNameServers++;
+                referral.NameServerLookups++;
 
                 try {
                     var resolvedAddresses = new List<string>();
@@ -463,7 +490,7 @@ namespace DnsClientX {
                             state.RootServers,
                             addressState,
                             cancellationToken).ConfigureAwait(false);
-                        lookupLimited |= addressResponse.ResolutionLimitReached;
+                        lookupLimited |= addressResponse.ResolutionLimitReached || addressState.FailedWithServersLeftOut;
                         foreach (DnsAnswer answer in addressResponse.Answers ?? Array.Empty<DnsAnswer>()) {
                             if (answer.Type == addressType
                                 && answer.Name.TrimEnd('.').Equals(nameServer, StringComparison.OrdinalIgnoreCase)
@@ -490,7 +517,7 @@ namespace DnsClientX {
                 }
             }
 
-            return (addresses.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), limited);
+            return (addresses.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), limited, moreAvailable);
         }
 
         internal static string[] GetInBailiwickGlueAddresses(
@@ -720,6 +747,9 @@ namespace DnsClientX {
         }
 
         private sealed class RootResolutionState {
+            /// <summary>Whether a lookup failed although some name servers were not looked up because of a limit.</summary>
+            internal bool FailedWithServersLeftOut { get; set; }
+
             internal RootResolutionState(
                 string[] rootServers,
                 int maxHops,
@@ -817,6 +847,7 @@ namespace DnsClientX {
             internal string[] NameServers { get; }
             internal DnsResponse Response { get; }
             internal string RespondingZone { get; }
+            internal int NameServerLookups { get; set; }
         }
     }
 }
