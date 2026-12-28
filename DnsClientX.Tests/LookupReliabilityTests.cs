@@ -388,16 +388,20 @@ public class LookupReliabilityTests {
         }
     }
 
-    /// <summary>Windows reserves blocks of ports for one protocol only, so a free UDP port can be refused for TCP.</summary>
+    /// <summary>
+    /// Windows reserves whole blocks of ports for one protocol, so a port that is free for UDP can be refused for TCP.
+    /// It also hands out ports in order, so the next one is often in the same block. Random ports avoid that.
+    /// </summary>
     private static (Server Udp, TcpListener Tcp) ListenOnOnePort(Action<byte[], Action<byte[]>> reply) {
+        var random = new Random();
         for (int attempt = 1; ; attempt++) {
-            var udp = new Server(reply);
-            var tcp = new TcpListener(IPAddress.Loopback, udp.Port);
+            int port = random.Next(20000, 48000);
+            var tcp = new TcpListener(IPAddress.Loopback, port);
             try {
                 tcp.Start();
-                return (udp, tcp);
+                return (new Server(reply, port: port), tcp);
             } catch (SocketException) when (attempt < 20) {
-                udp.Dispose();
+                tcp.Stop();
             }
         }
     }
