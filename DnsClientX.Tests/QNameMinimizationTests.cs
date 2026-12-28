@@ -412,6 +412,7 @@ namespace DnsClientX.Tests {
             Assert.Contains("stopped after 1.5 seconds", trace.Response.Error, StringComparison.Ordinal);
             // The query that the time limit ended has its time and reason as well.
             Assert.All(trace.Steps, step => Assert.True(step.Duration > TimeSpan.Zero && step.Error != null));
+            Assert.Equal("The time limit of the lookup was reached.", trace.Steps[trace.Steps.Count - 1].Error);
         }
 
         /// <summary>Additional addresses outside a non-root parent's zone are ignored and resolved independently.</summary>
