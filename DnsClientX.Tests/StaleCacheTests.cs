@@ -17,6 +17,7 @@ namespace DnsClientX.Tests;
 public class StaleCacheTests {
     private const int Silent = -1;
     private const int ServerFailureUnreachable = -2;
+    private const int ServerFailureBogus = -3;
 
     /// <summary>Without the option an expired answer is never returned, also when another client kept it.</summary>
     [Fact]
@@ -71,6 +72,7 @@ public class StaleCacheTests {
     [InlineData((int)DnsResponseCode.Refused)]
     [InlineData((int)DnsResponseCode.ServerFailure)]
     [InlineData((int)DnsResponseCode.NXDomain)]
+    [InlineData(ServerFailureBogus)]
     public async Task ReplyIsNotReplacedByExpiredAnswer(int status) {
         using var server = new Server();
         using var client = CreateClient(server, staleAge: TimeSpan.FromHours(1));
@@ -81,7 +83,7 @@ public class StaleCacheTests {
 
         DnsResponse response = await client.Resolve(name, retryOnTransient: false);
 
-        Assert.Equal((DnsResponseCode)status, response.Status);
+        Assert.Equal(status < 0 ? DnsResponseCode.ServerFailure : (DnsResponseCode)status, response.Status);
         Assert.NotEqual(DnsResponseSource.StaleCache, response.ResponseSource);
     }
 
@@ -135,24 +137,50 @@ public class StaleCacheTests {
         using var server = new Server { Ttl = 60 };
         using var client = CreateClient(server);
         client.RefreshCacheEarly = true;
-        client.MaxCacheTtl = TimeSpan.FromSeconds(5);
         string name = NewName();
         await client.Resolve(name);
-        var clock = Stopwatch.StartNew();
+        await LookUpTwice();
+        await Task.Delay(100);
+        Assert.Equal(1, server.Received);
 
-        while (clock.Elapsed < TimeSpan.FromSeconds(6)) {
+        // Moving the entry back in time leaves seconds to spare for a slow machine.
+        Age(name, 45);
+        await LookUpTwice();
+        Assert.Equal(1, server.Received);
+        Age(name, 10);
+        await LookUpTwice();
+        for (int wait = 0; wait < 200 && (await client.Resolve(name)).Answers[0].TTL < 30; wait++) {
+            await Task.Delay(25);
+        }
+        await LookUpTwice();
+
+        Assert.InRange((await client.Resolve(name)).Answers[0].TTL, 30, 60);
+        Assert.Equal(2, server.Received);
+
+        async Task LookUpTwice() {
             Task<DnsResponse[]> lookups;
             // The caller may have suppressed the flow of its context already.
             using (ExecutionContext.SuppressFlow()) {
                 lookups = Task.WhenAll(client.Resolve(name), client.Resolve(name));
             }
-            DnsResponse[] responses = await lookups;
-            Assert.All(responses, response => Assert.Equal(DnsResponseSource.Cache, response.ResponseSource));
-            if (clock.Elapsed < TimeSpan.FromSeconds(4)) Assert.Equal(1, server.Received);
-            await Task.Delay(40);
+            Assert.All(await lookups, response => Assert.Equal(DnsResponseSource.Cache, response.ResponseSource));
         }
+    }
 
-        Assert.Equal(2, server.Received);
+    /// <summary>A client that wants expired answers also keeps those that a client without the option stored.</summary>
+    [Fact]
+    public async Task AnswerOfAnotherClientIsKept() {
+        using var server = new Server { Ttl = 2 };
+        using var storing = CreateClient(server);
+        using var keeping = CreateClient(server, staleAge: TimeSpan.FromHours(1));
+        string name = NewName();
+        await storing.Resolve(name);
+        Assert.Equal(DnsResponseSource.Cache, (await keeping.Resolve(name)).ResponseSource);
+        await Task.Delay(2100);
+        server.Mode = Silent;
+
+        Assert.Equal(DnsQueryErrorCode.Timeout, (await storing.Resolve(name, retryOnTransient: false)).ErrorCode);
+        Assert.Equal(DnsResponseSource.StaleCache, (await keeping.Resolve(name, retryOnTransient: false)).ResponseSource);
     }
 
     /// <summary>Signatures limit how long a validated answer is kept, and entries for outages make room first.</summary>
@@ -178,6 +206,11 @@ public class StaleCacheTests {
         cache.MarkUnreachable("long");
         Assert.True(cache.TryGetStale("long", hour, lookupFailed: false, out _));
         Assert.False(cache.TryGet("long", out _));
+        // A new answer that arrives before the mark is not used after it expires.
+        cache.Set("long", Validated(hour), TimeSpan.FromMilliseconds(300), staleLifetime: hour);
+        cache.MarkUnreachable("long");
+        await Task.Delay(350);
+        Assert.False(cache.TryGetStale("long", hour, lookupFailed: false, out _));
 
         var valid = new DnsResponse { Status = DnsResponseCode.NoError };
         cache.Set("first", valid, hour);
@@ -265,12 +298,15 @@ public class StaleCacheTests {
 
     /// <summary>A server that shows a wrong certificate is reported and not hidden by an expired answer.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WrongCertificateIsNotHidden(bool frameworkError) {
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task WrongCertificateIsNotHidden(bool frameworkError, bool thenUnreachable) {
         using var handler = new FailingAfterFirstHandler(frameworkError
             ? new WebException("The certificate is not trusted.", WebExceptionStatus.TrustFailure)
-            : new System.Security.Authentication.AuthenticationException("The certificate is not trusted."));
+            : new System.Security.Authentication.AuthenticationException("The certificate is not trusted.")) {
+            LaterCause = thenUnreachable ? new SocketException((int)SocketError.ConnectionRefused) : null
+        };
         using var http = new HttpClient(handler) { BaseAddress = new Uri("https://resolver.example/dns-query") };
         using var client = new ClientX(new Configuration("https://resolver.example/dns-query", DnsRequestFormat.DnsOverHttps),
             enableCache: true) { MaxStaleAge = TimeSpan.FromHours(1) };
@@ -279,8 +315,9 @@ public class StaleCacheTests {
         await client.Resolve(name);
         await Task.Delay(1100);
 
-        DnsResponse response = await client.Resolve(name, retryOnTransient: false);
+        DnsResponse response = await client.Resolve(name, retryOnTransient: thenUnreachable, maxRetries: 2, retryDelayMs: 1);
 
+        Assert.Equal(thenUnreachable ? 3 : 2, handler.Requests);
         Assert.NotEqual(DnsResponseSource.StaleCache, response.ResponseSource);
         Assert.NotEqual(DnsResponseCode.NoError, response.Status);
     }
@@ -290,10 +327,11 @@ public class StaleCacheTests {
 
         internal FailingAfterFirstHandler(Exception cause) => _cause = cause;
 
+        internal Exception? LaterCause { get; set; }
         internal int Requests { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-            if (++Requests > 1) throw new HttpRequestException("Connection refused.", _cause);
+            if (++Requests > 1) throw new HttpRequestException("Connection refused.", Requests > 2 ? LaterCause ?? _cause : _cause);
             byte[] query;
             if (request.Content != null) {
                 query = await request.Content.ReadAsByteArrayAsync();
@@ -306,6 +344,19 @@ public class StaleCacheTests {
             var content = new ByteArrayContent(reply.Concat(new byte[] { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 192, 0, 2, 1 }).ToArray());
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/dns-message");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }
+    }
+
+    /// <summary>Makes a cached answer look as if it had been stored earlier.</summary>
+    private static void Age(string name, int seconds) {
+        object cache = typeof(ClientX).GetField("_cache", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var entries = (System.Collections.IDictionary)typeof(DnsResponseCache).GetField("_cache", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(cache)!;
+        foreach (object entry in entries.Values) {
+            Type type = entry.GetType();
+            if ((string?)type.GetProperty("Name", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(entry) == DnsWireNameCodec.Canonical(name)) {
+                FieldInfo stored = type.GetField("<InsertedTimestamp>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                stored.SetValue(entry, (long)stored.GetValue(entry)! - seconds * Stopwatch.Frequency);
+            }
         }
     }
 
@@ -355,7 +406,7 @@ public class StaleCacheTests {
         internal void DropNext(int packets) => Volatile.Write(ref _drop, packets);
 
         private byte[] Answer(byte[] query, int mode) {
-            int status = mode == ServerFailureUnreachable ? (int)DnsResponseCode.ServerFailure : mode;
+            int status = mode < 0 ? (int)DnsResponseCode.ServerFailure : mode;
             byte[] reply = TestUtilities.CreateResponseFromQuery(query, (ushort)(0x8180 | status));
             if (mode == 0) {
                 reply[7] = 1;
@@ -365,6 +416,11 @@ public class StaleCacheTests {
                 // OPT with extended error 22, "No Reachable Authority".
                 reply[11] = 1;
                 return reply.Concat(new byte[] { 0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 6, 0, 15, 0, 2, 0, 22 }).ToArray();
+            }
+            if (mode == ServerFailureBogus) {
+                // Extended error 6, "DNSSEC Bogus", as well as 22.
+                reply[11] = 1;
+                return reply.Concat(new byte[] { 0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 12, 0, 15, 0, 2, 0, 22, 0, 15, 0, 2, 0, 6 }).ToArray();
             }
             return reply;
         }

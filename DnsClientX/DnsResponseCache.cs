@@ -44,7 +44,7 @@ namespace DnsClientX {
             internal long InsertedTimestamp { get; }
             internal TimeSpan Lifetime { get; }
             /// <summary>How long the entry is kept after it expires.</summary>
-            internal TimeSpan StaleLifetime { get; }
+            internal TimeSpan StaleLifetime { get; set; }
             internal bool RefreshStarted { get; set; }
             internal long? StaleUseUntil { get; set; }
             internal LinkedListNode<string> Node { get; }
@@ -76,13 +76,14 @@ namespace DnsClientX {
 
         /// <summary>Returns an aged independent response, preserving original wire evidence.</summary>
         public bool TryGet(string key, [NotNullWhen(true)] out DnsResponse? response) =>
-            TryGet(key, claimRefresh: false, out response, out _);
+            TryGet(key, claimRefresh: false, staleLifetime: default, out response, out _);
 
         /// <summary>
         /// Returns an aged independent response. With <paramref name="claimRefresh"/>, one caller per entry is told to
-        /// refresh it when a tenth of its lifetime or less remains.
+        /// refresh it when a tenth of its lifetime or less remains. The entry is then kept for at least
+        /// <paramref name="staleLifetime"/> after it expires, because clients with other settings can share it.
         /// </summary>
-        internal bool TryGet(string key, bool claimRefresh, [NotNullWhen(true)] out DnsResponse? response, out bool refreshDue) {
+        internal bool TryGet(string key, bool claimRefresh, TimeSpan staleLifetime, [NotNullWhen(true)] out DnsResponse? response, out bool refreshDue) {
             refreshDue = false;
             CacheEntry? found = null;
             long timestamp = Stopwatch.GetTimestamp();
@@ -91,6 +92,10 @@ namespace DnsClientX {
                     DateTimeOffset utcNow = DateTimeOffset.UtcNow;
                     if (!entry.IsExpired(utcNow, timestamp)) {
                         found = entry;
+                        staleLifetime = LimitToProof(entry.Response, entry.Expiration, staleLifetime);
+                        if (staleLifetime > entry.StaleLifetime) {
+                            entry.StaleLifetime = staleLifetime;
+                        }
                         if (claimRefresh && !entry.RefreshStarted
                             && entry.ElapsedSeconds(timestamp) >= entry.Lifetime.TotalSeconds * RefreshAfterLifetimeShare) {
                             entry.RefreshStarted = true;
@@ -149,7 +154,8 @@ namespace DnsClientX {
         /// </summary>
         internal void MarkUnreachable(string key) {
             lock (_gate) {
-                if (_cache.TryGetValue(key, out CacheEntry? entry)) {
+                // Another lookup may have stored a new answer meanwhile, which nobody found unreachable.
+                if (_cache.TryGetValue(key, out CacheEntry? entry) && entry.IsExpired(DateTimeOffset.UtcNow, Stopwatch.GetTimestamp())) {
                     entry.StaleUseUntil = Stopwatch.GetTimestamp() + FailureRecheckSeconds * Stopwatch.Frequency;
                 }
             }
@@ -225,11 +231,8 @@ namespace DnsClientX {
                     expiration = response.DnsSecValidationExpiresUtc.Value;
                 }
                 if (expiration <= now) return;
-                TimeSpan proofRemaining = response.DnsSecValidationExpiresUtc.Value - expiration;
-                if (staleLifetime > proofRemaining) {
-                    staleLifetime = proofRemaining;
-                }
             }
+            staleLifetime = LimitToProof(response, expiration, staleLifetime);
             DnsResponse snapshot = response.Clone();
             if (queryName == null && response.Questions is { Length: > 0 }) {
                 queryName = response.Questions[0].Name;
@@ -247,6 +250,15 @@ namespace DnsClientX {
                     TrimToCapacity();
                 }
             }
+        }
+
+        /// <summary>A validated answer is never kept longer than the signatures that prove it.</summary>
+        private static TimeSpan LimitToProof(DnsResponse response, DateTimeOffset expiration, TimeSpan staleLifetime) {
+            if (response.DnsSecValidationAttempted && response.DnsSecValidationExpiresUtc is DateTimeOffset proofExpires
+                && staleLifetime > proofExpires - expiration) {
+                return proofExpires - expiration;
+            }
+            return staleLifetime;
         }
 
         private void TrimToCapacity() {

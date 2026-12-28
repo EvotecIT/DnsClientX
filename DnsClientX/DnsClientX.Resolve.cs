@@ -57,7 +57,7 @@ namespace DnsClientX {
                 _lastAuditEntryContext.Value = null;
                 DnsResponse response;
                 // Expired answers that may be used, one for each server that could not be reached.
-                var staleKeys = new List<string>();
+                List<string>? staleKeys = new();
 
                 if (retryOnTransient) {
                     try {
@@ -73,11 +73,11 @@ namespace DnsClientX {
                                 try {
                                     DnsResponse attempt = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
                                     usedHost = attempt.ServerAddress;
-                                    KeepStaleKey(staleKeys, attempt);
+                                    staleKeys = KeepStaleKey(staleKeys, attempt);
                                     return attempt;
                                 } catch (DnsClientException ex) {
                                     usedHost = ex.Response?.ServerAddress;
-                                    KeepStaleKey(staleKeys, ex.Response);
+                                    staleKeys = KeepStaleKey(staleKeys, ex.Response);
                                     throw;
                                 }
                             },
@@ -97,11 +97,11 @@ namespace DnsClientX {
                         && TryUseStale(ex.Response, ex.Response.StaleCacheKey, name, out DnsResponse? stale)) {
                         response = stale;
                     }
-                    KeepStaleKey(staleKeys, response);
+                    staleKeys = KeepStaleKey(staleKeys, response);
                 }
 
                 // Looked up only now, because the answer can become too old during the attempts.
-                foreach (string staleKey in staleKeys) {
+                foreach (string staleKey in staleKeys ?? new()) {
                     if (TryUseStale(response, staleKey, name, out DnsResponse? expired)) {
                         response = expired;
                         break;
@@ -127,8 +127,10 @@ namespace DnsClientX {
                 return true;
             }
             // 22: the resolver could not reach an authoritative server. 23: network error (RFC 8914).
+            // 5 to 12 are its reasons for a failed DNSSEC validation, which an old answer must not hide.
             return response.Status == DnsResponseCode.ServerFailure && !response.DnsSecValidationAttempted
-                && response.ExtendedDnsErrorInfo.Any(error => error.Code is 22 or 23);
+                && response.ExtendedDnsErrorInfo.Any(error => error.Code is 22 or 23)
+                && !response.ExtendedDnsErrorInfo.Any(error => error.Code is >= 5 and <= 12);
         }
 
         private static bool IsAuthenticationFailure(Exception? exception) {
@@ -147,13 +149,14 @@ namespace DnsClientX {
             }
         }
 
-        private static void KeepStaleKey(List<string> keys, DnsResponse? attempt) {
-            if (attempt?.StaleCacheKey is string key) {
-                keys.Add(key);
-            } else {
-                // A server replied, so the earlier failures no longer matter.
-                keys.Clear();
+        /// <summary>Collects the expired answers that may be used, or returns null for good once a server has replied.</summary>
+        private static List<string>? KeepStaleKey(List<string>? keys, DnsResponse? attempt) {
+            if (keys == null || attempt?.StaleCacheKey is not string key) {
+                // A later timeout must not hide this reply, which can be a wrong certificate or a refusal.
+                return null;
             }
+            keys.Add(key);
+            return keys;
         }
 
         private bool TryUseStale(DnsResponse response, string? cacheKey, string name, [NotNullWhen(true)] out DnsResponse? stale) {
@@ -246,7 +249,7 @@ namespace DnsClientX {
                     cacheKey = DnsCacheKeyBuilder.Build(queryConfiguration, name, type, requestDnsSec,
                         validateDnsSec, returnAllTypes, typedRecords, parseTypedTxtRecords, MaxCacheTtl,
                         ignoreCertificateErrors);
-                    if (!skipCacheRead && _cache.TryGet(cacheKey, RefreshCacheEarly, out var cached, out bool refreshDue)) {
+                    if (!skipCacheRead && _cache.TryGet(cacheKey, RefreshCacheEarly, MaxStaleAge, out var cached, out bool refreshDue)) {
                         if (refreshDue) {
                             Configuration refreshConfiguration = queryConfiguration;
                             refreshConfiguration.WaitForCanceledStreamQueryDrain = true;
