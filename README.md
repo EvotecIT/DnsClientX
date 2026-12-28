@@ -55,7 +55,7 @@ Resolve-Dns -Name evotec.pl -Type A -DnsProvider Cloudflare,Quad9 -ResolverStrat
 | Transports | UDP with TCP fallback, TCP, DoT, DoH wire and JSON over GET or POST, HTTP/2, DoH3, DoQ, gRPC and multicast DNS behind one endpoint syntax | [Transports and endpoints](https://domaindetective.dev/docs/dnsclientx/transports/) |
 | Records | Raw strings or typed objects with owner, class, remaining TTL and the original wire evidence | [.NET guide](https://domaindetective.dev/docs/dnsclientx/csharp/) |
 | DNSSEC | Local chain validation to the IANA root (`Secure`, `Insecure`, `Bogus`, `Indeterminate`), authenticated denial, iterative root resolution, QNAME minimisation and RFC 5011 anchors | [DNSSEC and resolution](https://domaindetective.dev/docs/dnsclientx/dnssec/) |
-| Many resolvers | FirstSuccess, FastestWins, SequentialFallback and RoundRobin with concurrency caps, single-flight caching, probes, benchmarks and saved scores | [Multi-resolver and benchmarking](https://domaindetective.dev/docs/dnsclientx/multi-resolver/) |
+| Many resolvers | FirstSuccess, FastestWins, SequentialFallback, RoundRobin, Random and Hedged with concurrency caps, single-flight caching, probes, benchmarks and saved scores | [Multi-resolver and benchmarking](https://domaindetective.dev/docs/dnsclientx/multi-resolver/) |
 | Zones | AXFR, IXFR, XFR-over-TLS, ZONEMD, TSIG, a BIND master-file parser and atomic RFC 2136 UPDATE batches | [Zones and updates](https://domaindetective.dev/docs/dnsclientx/zones/) |
 | Discovery | DNS-SD over unicast and multicast, continuous mDNS browsing and DDR discovery of verified encrypted resolvers | [Service discovery](https://domaindetective.dev/docs/dnsclientx/discovery/) |
 | Your network | System resolver discovery with Windows NRPT, resolv.conf search lists, EDNS client subnet, DNS stamps and source binding | [Transports and endpoints](https://domaindetective.dev/docs/dnsclientx/transports/) |
@@ -787,7 +787,7 @@ By default (`null`), DnsClientX keeps existing behavior and does not impose an e
 
 DnsClientX includes a flexible multi-resolver that can query multiple endpoints using different strategies.
 
-- Strategies: FirstSuccess, FastestWins, SequentialFallback, RoundRobin
+- Strategies: FirstSuccess, FastestWins, SequentialFallback, RoundRobin, Random, Hedged
 - Transports: UDP, TCP, DoT, DoH, DoH3, and DoQ where supported by the target runtime and endpoint
 - Behaviors: per-query timeout, cancellation propagation, UDP→TCP fallback on truncation, TTL metrics
 
@@ -828,6 +828,7 @@ Notes:
 - FastestWins: Warms endpoints and prefers the one that produced the fastest successful response, caching the choice for a duration.
 - SequentialFallback: Tries endpoints in order; returns the first terminal response or best transport error.
 - RoundRobin: Distributes queries across endpoints to balance load. On failure, falls back to the first (or second) endpoint. Combine with MaxParallelism (global cap) and PerEndpointMaxInFlight (per-endpoint cap).
+- Hedged: Asks the first endpoint, and the next one too when no answer arrives within `HedgeDelay` (200 ms by default) or the endpoint fails. A slow or dead server costs little time, and a healthy one gets the only query.
 
 ### Concurrency Control
 

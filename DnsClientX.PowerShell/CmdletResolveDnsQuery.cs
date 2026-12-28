@@ -9,7 +9,7 @@ using DnsClientX;
 namespace DnsClientX.PowerShell {
     /// <summary>
     /// <para type="synopsis">Resolves DNS records (A, AAAA, MX, TXT, …) over UDP, TCP, DoT, DoH, QUIC, or multicast with optional multi-resolver strategies.</para>
-    /// <para type="description">Supports single-provider queries, explicit servers with transport selection, multiple providers with FirstSuccess/FastestWins/SequentialFallback/RoundRobin, direct resolver endpoints, DNSSEC, EDNS/ECS, concurrency control, and TTL-based response caching.</para>
+    /// <para type="description">Supports single-provider queries, explicit servers with transport selection, multiple providers with FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged, direct resolver endpoints, DNSSEC, EDNS/ECS, concurrency control, and TTL-based response caching.</para>
     /// <para type="description">Specify either Name or Pattern. When no resolver source is specified, the library's default resolver is used. Timeout, retry, response, typed-record, and DNSSEC options apply to every resolver source.</para>
     /// <para type="description">Name accepts pipeline strings or objects with Name, Domain, or DnsName properties. By default each answer is an individual pipeline row. Use FullResponse for complete response objects, TypedRecords for typed values, or TypedRecordMetadata to keep typed values and record metadata together.</para>
     /// <para type="description">Non-success DNS responses produce a warning with the DNS status and available provider diagnostics. FullResponse retains comments and structured extended DNS errors. NoError describes the DNS response code; a filtering resolver can still return a sinkhole address.</para>
@@ -165,7 +165,7 @@ namespace DnsClientX.PowerShell {
 
         /// <summary>
         /// <para type="description">One or more predefined providers (DnsEndpoint enum) to expand into endpoints for the multi-resolver.</para>
-        /// <para type="description">This enables strategy control (FirstSuccess/FastestWins/SequentialFallback) and other multi-resolver options.</para>
+        /// <para type="description">This enables strategy control (FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged) and other multi-resolver options.</para>
         /// </summary>
         [Alias("DnsProviders")]
         [Parameter(Mandatory = false, ParameterSetName = "Name")]
