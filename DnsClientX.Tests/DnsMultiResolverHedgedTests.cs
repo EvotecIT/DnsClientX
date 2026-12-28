@@ -21,6 +21,14 @@ public class DnsMultiResolverHedgedTests {
         Assert.Equal(new[] { "e1" }, asked);
     }, _ => (TimeSpan.Zero, DnsResponseCode.NoError));
 
+    /// <summary>The longest possible delay works like any other.</summary>
+    [Fact]
+    public Task LongestDelayIsAccepted() => RunAsync(TimeSpan.MaxValue, 2, async (resolver, asked) => {
+        DnsResponse response = await resolver.QueryAsync("example.com", DnsRecordType.A);
+        Assert.Equal("e1", response.UsedEndpoint!.Host);
+        Assert.Equal(new[] { "e1" }, asked);
+    }, _ => (TimeSpan.FromMilliseconds(20), DnsResponseCode.NoError));
+
     /// <summary>A silent server is covered by the next one, and its own query is canceled.</summary>
     [Fact]
     public async Task SlowServerIsCoveredByTheNext() {

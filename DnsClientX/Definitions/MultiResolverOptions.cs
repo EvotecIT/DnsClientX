@@ -45,14 +45,16 @@ namespace DnsClientX {
             set => _defaultTimeout = (value.HasValue && value.Value < TimeSpan.Zero) ? TimeSpan.Zero : value;
         }
 
+        // The longest wait that Task.Delay accepts on every runtime.
+        private static readonly TimeSpan LongestHedgeDelay = TimeSpan.FromMilliseconds(int.MaxValue);
         private TimeSpan _hedgeDelay = TimeSpan.FromMilliseconds(200);
         /// <summary>
         /// How long the Hedged strategy waits for an answer before it also asks the next endpoint. The default is
-        /// 200 milliseconds. Zero or less asks the next endpoint at once.
+        /// 200 milliseconds. Zero or less asks the next endpoint at once. The longest delay is about 24 days.
         /// </summary>
         public TimeSpan HedgeDelay {
             get => _hedgeDelay;
-            set => _hedgeDelay = value < TimeSpan.Zero ? TimeSpan.Zero : value;
+            set => _hedgeDelay = value < TimeSpan.Zero ? TimeSpan.Zero : value > LongestHedgeDelay ? LongestHedgeDelay : value;
         }
 
         private TimeSpan _fastestCacheDuration = TimeSpan.FromMinutes(5);
