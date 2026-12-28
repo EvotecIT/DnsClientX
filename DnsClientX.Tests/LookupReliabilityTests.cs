@@ -75,13 +75,12 @@ public class LookupReliabilityTests {
     /// <summary>A reply cut off inside a record still falls back to TCP.</summary>
     [Fact]
     public async Task CutOffReplyFallsBackToTcp() {
-        using var server = new Server((query, send) => {
+        (Server udp, TcpListener tcp) = ListenOnOnePort((query, send) => {
             byte[] reply = Answer(query);
             reply[2] |= 0x02;
             send(reply.Take(reply.Length - 7).ToArray());
         });
-        var tcp = new TcpListener(IPAddress.Loopback, server.Port);
-        tcp.Start();
+        using Server server = udp;
         try {
             Task serving = Task.Run(async () => {
                 using TcpClient peer = await tcp.AcceptTcpClientAsync();
@@ -386,6 +385,20 @@ public class LookupReliabilityTests {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             Sent = request.RequestUri!.AbsoluteUri + (request.Content == null ? string.Empty : await request.Content.ReadAsStringAsync());
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"Status\":0}", Encoding.UTF8, "application/dns-json") };
+        }
+    }
+
+    /// <summary>Windows reserves blocks of ports for one protocol only, so a free UDP port can be refused for TCP.</summary>
+    private static (Server Udp, TcpListener Tcp) ListenOnOnePort(Action<byte[], Action<byte[]>> reply) {
+        for (int attempt = 1; ; attempt++) {
+            var udp = new Server(reply);
+            var tcp = new TcpListener(IPAddress.Loopback, udp.Port);
+            try {
+                tcp.Start();
+                return (udp, tcp);
+            } catch (SocketException) when (attempt < 20) {
+                udp.Dispose();
+            }
         }
     }
 

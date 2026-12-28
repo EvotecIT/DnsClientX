@@ -1600,13 +1600,13 @@
       <command:noun>DnsDesignatedResolver</command:noun>
       <maml:description>
         <maml:para>Discovers encrypted resolvers designated by an explicit IP DNS resolver.</maml:para>
-        <maml:para>Returns bounded RFC 9462 candidates with explicit certificate verification outcomes.
+        <maml:para>Returns bounded RFC 9462 candidates with explicit certificate verification outcomes.&#xD;
 Discovery does not switch resolvers. Only a verified, unexpired candidate can create an encrypted configuration.</maml:para>
       </maml:description>
     </command:details>
     <maml:description>
       <maml:para>Discovers encrypted resolvers designated by an explicit IP DNS resolver.</maml:para>
-      <maml:para>Returns bounded RFC 9462 candidates with explicit certificate verification outcomes.
+      <maml:para>Returns bounded RFC 9462 candidates with explicit certificate verification outcomes.&#xD;
 Discovery does not switch resolvers. Only a verified, unexpired candidate can create an encrypted configuration.</maml:para>
     </maml:description>
     <command:syntax>
@@ -1804,8 +1804,8 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
       </command:example>
       <command:example>
         <maml:title>EXAMPLE 2</maml:title>
-        <dev:code>$candidate = Get-DnsDesignatedResolver -Server 192.0.2.53 | Where-Object Verification -eq Verified | Select-Object -First 1
-            if ($null -eq $candidate) { throw 'No verified designated resolver was found.' }
+        <dev:code>$candidate = Get-DnsDesignatedResolver -Server 192.0.2.53 | Where-Object Verification -eq Verified | Select-Object -First 1&#xD;
+            if ($null -eq $candidate) { throw 'No verified designated resolver was found.' }&#xD;
             Resolve-Dns -Name example.com -Configuration ($candidate.CreateConfiguration())</dev:code>
         <dev:remarks>
           <maml:para>Use a verified designation for a query.</maml:para>
@@ -3946,7 +3946,7 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
     <command:examples>
       <command:example>
         <maml:title>EXAMPLE 1</maml:title>
-        <dev:code>$transport = New-DnsPrivacyTransport -ProviderPath ./DnsClientX.Odoh.dll -Resolver https://target.example/dns-query -Relay https://relay.example/dns-query
+        <dev:code>$transport = New-DnsPrivacyTransport -ProviderPath ./DnsClientX.Odoh.dll -Resolver https://target.example/dns-query -Relay https://relay.example/dns-query&#xD;
             try { Resolve-Dns example.com -Configuration $transport.CreateConfiguration() -FullResponse } finally { $transport.Dispose() }</dev:code>
         <dev:remarks>
           <maml:para>Query through an explicitly selected ODoH relay and target</maml:para>
@@ -3962,13 +3962,13 @@ Discovery does not switch resolvers. Only a verified, unexpired candidate can cr
       <command:noun>DnsService</command:noun>
       <maml:description>
         <maml:para>Continuously reports additions, changes, goodbyes and expirations of multicast DNS services.</maml:para>
-        <maml:para>Uses a bounded persistent RFC 6762 multicast browse session. Stopping the pipeline
+        <maml:para>Uses a bounded persistent RFC 6762 multicast browse session. Stopping the pipeline&#xD;
 cancels and drains its receiver. Each output is an independent service snapshot with its observed change.</maml:para>
       </maml:description>
     </command:details>
     <maml:description>
       <maml:para>Continuously reports additions, changes, goodbyes and expirations of multicast DNS services.</maml:para>
-      <maml:para>Uses a bounded persistent RFC 6762 multicast browse session. Stopping the pipeline
+      <maml:para>Uses a bounded persistent RFC 6762 multicast browse session. Stopping the pipeline&#xD;
 cancels and drains its receiver. Each output is an independent service snapshot with its observed change.</maml:para>
     </maml:description>
     <command:syntax>
@@ -4135,7 +4135,7 @@ cancels and drains its receiver. Each output is an independent service snapshot 
       <command:noun>Dns</command:noun>
       <maml:description>
         <maml:para>Resolves DNS records (A, AAAA, MX, TXT, …) over UDP, TCP, DoT, DoH, QUIC, or multicast with optional multi-resolver strategies.</maml:para>
-        <maml:para>Supports single-provider queries, explicit servers with transport selection, multiple providers with FirstSuccess/FastestWins/SequentialFallback/RoundRobin, direct resolver endpoints, DNSSEC, EDNS/ECS, concurrency control, and TTL-based response caching.</maml:para>
+        <maml:para>Supports single-provider queries, explicit servers with transport selection, multiple providers with FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged, direct resolver endpoints, DNSSEC, EDNS/ECS, concurrency control, and TTL-based response caching.</maml:para>
         <maml:para>Specify either Name or Pattern. When no resolver source is specified, the library's default resolver is used. Timeout, retry, response, typed-record, and DNSSEC options apply to every resolver source.</maml:para>
         <maml:para>Name accepts pipeline strings or objects with Name, Domain, or DnsName properties. By default each answer is an individual pipeline row. Use FullResponse for complete response objects, TypedRecords for typed values, or TypedRecordMetadata to keep typed values and record metadata together.</maml:para>
         <maml:para>Non-success DNS responses produce a warning with the DNS status and available provider diagnostics. FullResponse retains comments and structured extended DNS errors. NoError describes the DNS response code; a filtering resolver can still return a sinkhole address.</maml:para>
@@ -4271,7 +4271,7 @@ cancels and drains its receiver. Each output is an independent service snapshot 
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>DnsSecSignatureVerifier</maml:name>
           <maml:description>
-            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.
+            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.&#xD;
 Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">IDnsSecSignatureVerifier</command:parameterValue>
@@ -4471,8 +4471,8 @@ Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</m
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>ParseTypedTxtRecords</maml:name>
           <maml:description>
-            <maml:para>Gets or sets a value indicating whether TXT records should be
-parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is
+            <maml:para>Gets or sets a value indicating whether TXT records should be&#xD;
+parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is&#xD;
 specified. When false, returns simple TXT records.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
@@ -4618,7 +4618,7 @@ specified. When false, returns simple TXT records.</maml:para>
           <maml:name>ResolverDnsProvider</maml:name>
           <maml:description>
             <maml:para>One or more predefined providers (DnsEndpoint enum) to expand into endpoints for the multi-resolver.</maml:para>
-            <maml:para>This enables strategy control (FirstSuccess/FastestWins/SequentialFallback) and other multi-resolver options.</maml:para>
+            <maml:para>This enables strategy control (FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged) and other multi-resolver options.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">DnsEndpoint[]</command:parameterValue>
           <command:parameterValueGroup>
@@ -4729,6 +4729,7 @@ specified. When false, returns simple TXT records.</maml:para>
             <command:parameterValue required="false" variableLength="false">SequentialFallback</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">RoundRobin</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">Random</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">Hedged</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>MultiResolverStrategy</maml:name>
@@ -5028,8 +5029,8 @@ specified. When false, returns simple TXT records.</maml:para>
         <command:parameter required="true" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Configuration</maml:name>
           <maml:description>
-            <maml:para>Complete resolver configuration, including an optional provider or verified DDR transport.
-Its endpoint, security policy and timeout are retained; explicitly specified query options can override query settings.
+            <maml:para>Complete resolver configuration, including an optional provider or verified DDR transport.&#xD;
+Its endpoint, security policy and timeout are retained; explicitly specified query options can override query settings.&#xD;
 The caller retains optional provider ownership.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">Configuration</command:parameterValue>
@@ -5042,7 +5043,7 @@ The caller retains optional provider ownership.</maml:para>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>DnsSecSignatureVerifier</maml:name>
           <maml:description>
-            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.
+            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.&#xD;
 Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">IDnsSecSignatureVerifier</command:parameterValue>
@@ -5152,8 +5153,8 @@ Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</m
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>ParseTypedTxtRecords</maml:name>
           <maml:description>
-            <maml:para>Gets or sets a value indicating whether TXT records should be
-parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is
+            <maml:para>Gets or sets a value indicating whether TXT records should be&#xD;
+parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is&#xD;
 specified. When false, returns simple TXT records.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
@@ -5499,7 +5500,7 @@ specified. When false, returns simple TXT records.</maml:para>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>DnsSecSignatureVerifier</maml:name>
           <maml:description>
-            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.
+            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.&#xD;
 Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">IDnsSecSignatureVerifier</command:parameterValue>
@@ -5687,8 +5688,8 @@ Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</m
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>ParseTypedTxtRecords</maml:name>
           <maml:description>
-            <maml:para>Gets or sets a value indicating whether TXT records should be
-parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is
+            <maml:para>Gets or sets a value indicating whether TXT records should be&#xD;
+parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is&#xD;
 specified. When false, returns simple TXT records.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
@@ -5846,7 +5847,7 @@ specified. When false, returns simple TXT records.</maml:para>
           <maml:name>ResolverDnsProvider</maml:name>
           <maml:description>
             <maml:para>One or more predefined providers (DnsEndpoint enum) to expand into endpoints for the multi-resolver.</maml:para>
-            <maml:para>This enables strategy control (FirstSuccess/FastestWins/SequentialFallback) and other multi-resolver options.</maml:para>
+            <maml:para>This enables strategy control (FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged) and other multi-resolver options.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">DnsEndpoint[]</command:parameterValue>
           <command:parameterValueGroup>
@@ -5957,6 +5958,7 @@ specified. When false, returns simple TXT records.</maml:para>
             <command:parameterValue required="false" variableLength="false">SequentialFallback</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">RoundRobin</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">Random</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">Hedged</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>MultiResolverStrategy</maml:name>
@@ -6256,8 +6258,8 @@ specified. When false, returns simple TXT records.</maml:para>
         <command:parameter required="true" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Configuration</maml:name>
           <maml:description>
-            <maml:para>Complete resolver configuration, including an optional provider or verified DDR transport.
-Its endpoint, security policy and timeout are retained; explicitly specified query options can override query settings.
+            <maml:para>Complete resolver configuration, including an optional provider or verified DDR transport.&#xD;
+Its endpoint, security policy and timeout are retained; explicitly specified query options can override query settings.&#xD;
 The caller retains optional provider ownership.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">Configuration</command:parameterValue>
@@ -6270,7 +6272,7 @@ The caller retains optional provider ownership.</maml:para>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>DnsSecSignatureVerifier</maml:name>
           <maml:description>
-            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.
+            <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.&#xD;
 Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">IDnsSecSignatureVerifier</command:parameterValue>
@@ -6368,8 +6370,8 @@ Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</m
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>ParseTypedTxtRecords</maml:name>
           <maml:description>
-            <maml:para>Gets or sets a value indicating whether TXT records should be
-parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is
+            <maml:para>Gets or sets a value indicating whether TXT records should be&#xD;
+parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is&#xD;
 specified. When false, returns simple TXT records.</maml:para>
           </maml:description>
           <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
@@ -6671,8 +6673,8 @@ specified. When false, returns simple TXT records.</maml:para>
       <command:parameter required="true" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Configuration</maml:name>
         <maml:description>
-          <maml:para>Complete resolver configuration, including an optional provider or verified DDR transport.
-Its endpoint, security policy and timeout are retained; explicitly specified query options can override query settings.
+          <maml:para>Complete resolver configuration, including an optional provider or verified DDR transport.&#xD;
+Its endpoint, security policy and timeout are retained; explicitly specified query options can override query settings.&#xD;
 The caller retains optional provider ownership.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">Configuration</command:parameterValue>
@@ -6741,7 +6743,7 @@ The caller retains optional provider ownership.</maml:para>
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>DnsSecSignatureVerifier</maml:name>
         <maml:description>
-          <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.
+          <maml:para>Optional typed signature verifier for DNSSEC algorithms supplied by an installed provider.&#xD;
 Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</maml:para>
         </maml:description>
         <command:parameterValue required="false" variableLength="false">IDnsSecSignatureVerifier</command:parameterValue>
@@ -6941,8 +6943,8 @@ Specify this object or DnsSecVerifierPath. The verifier remains caller-owned.</m
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>ParseTypedTxtRecords</maml:name>
         <maml:description>
-          <maml:para>Gets or sets a value indicating whether TXT records should be
-parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is
+          <maml:para>Gets or sets a value indicating whether TXT records should be&#xD;
+parsed into specialized types (DMARC, SPF, etc.) when TypedRecords is&#xD;
 specified. When false, returns simple TXT records.</maml:para>
         </maml:description>
         <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
@@ -7100,7 +7102,7 @@ specified. When false, returns simple TXT records.</maml:para>
         <maml:name>ResolverDnsProvider</maml:name>
         <maml:description>
           <maml:para>One or more predefined providers (DnsEndpoint enum) to expand into endpoints for the multi-resolver.</maml:para>
-          <maml:para>This enables strategy control (FirstSuccess/FastestWins/SequentialFallback) and other multi-resolver options.</maml:para>
+          <maml:para>This enables strategy control (FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged) and other multi-resolver options.</maml:para>
         </maml:description>
         <command:parameterValue required="false" variableLength="false">DnsEndpoint[]</command:parameterValue>
         <command:parameterValueGroup>
@@ -7211,6 +7213,7 @@ specified. When false, returns simple TXT records.</maml:para>
           <command:parameterValue required="false" variableLength="false">SequentialFallback</command:parameterValue>
           <command:parameterValue required="false" variableLength="false">RoundRobin</command:parameterValue>
           <command:parameterValue required="false" variableLength="false">Random</command:parameterValue>
+          <command:parameterValue required="false" variableLength="false">Hedged</command:parameterValue>
         </command:parameterValueGroup>
         <dev:type>
           <maml:name>MultiResolverStrategy</maml:name>

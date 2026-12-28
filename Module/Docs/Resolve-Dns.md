@@ -8,7 +8,7 @@ schema: 2.0.0
 ## SYNOPSIS
 Resolves DNS records (A, AAAA, MX, TXT, …) over UDP, TCP, DoT, DoH, QUIC, or multicast with optional multi-resolver strategies.
 
-Supports single-provider queries, explicit servers with transport selection, multiple providers with FirstSuccess/FastestWins/SequentialFallback/RoundRobin, direct resolver endpoints, DNSSEC, EDNS/ECS, concurrency control, and TTL-based response caching.
+Supports single-provider queries, explicit servers with transport selection, multiple providers with FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged, direct resolver endpoints, DNSSEC, EDNS/ECS, concurrency control, and TTL-based response caching.
 
 Specify either Name or Pattern. When no resolver source is specified, the library's default resolver is used. Timeout, retry, response, typed-record, and DNSSEC options apply to every resolver source.
 
@@ -710,7 +710,7 @@ Accept wildcard characters: False
 ### -ResolverDnsProvider
 One or more predefined providers (DnsEndpoint enum) to expand into endpoints for the multi-resolver.
 
-This enables strategy control (FirstSuccess/FastestWins/SequentialFallback) and other multi-resolver options.
+This enables strategy control (FirstSuccess/FastestWins/SequentialFallback/RoundRobin/Random/Hedged) and other multi-resolver options.
 
 ```yaml
 Type: DnsEndpoint[]
@@ -796,7 +796,7 @@ Multi-resolver strategy to use when multiple endpoints are provided.
 Type: MultiResolverStrategy
 Parameter Sets: Name, Pattern
 Aliases: None
-Possible values: FirstSuccess, FastestWins, SequentialFallback, RoundRobin, Random
+Possible values: FirstSuccess, FastestWins, SequentialFallback, RoundRobin, Random, Hedged
 
 Required: False
 Position: named
