@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -112,8 +113,7 @@ public class ForgedReplyProtectionTests {
     [InlineData(true, true)] // Another lookup turns cookies off before the retry.
     [InlineData(false, false)]
     public async Task RepeatedBadCookieMovesToTcp(bool useTcpFallback, bool cookiesTurnedOff) {
-        var tcp = new TcpListener(IPAddress.Loopback, 0);
-        tcp.Start();
+        TcpListener tcp = ListenOnPortFreeForUdp();
         try {
             int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
             using var server = new Server((query, send) => {
@@ -620,12 +620,28 @@ public class ForgedReplyProtectionTests {
         }
     }
 
+    private static TcpListener ListenOnPortFreeForUdp() {
+        for (int attempt = 1; ; attempt++) {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try {
+                new UdpClient((IPEndPoint)listener.LocalEndpoint).Dispose();
+                return listener;
+            } catch (SocketException) when (attempt < 10) {
+                listener.Stop();
+            }
+        }
+    }
+
     private sealed class Server : IDisposable {
         private readonly UdpClient _socket;
+        private readonly int _port;
         private readonly List<byte[]> _received = new();
 
         internal Server(Action<byte[], Action<byte[]>> reply, int port = 0) {
             _socket = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
+            _port = ((IPEndPoint)_socket.Client.LocalEndPoint!).Port;
+            ForgetServer();
             _ = Task.Run(async () => {
                 try {
                     while (true) {
@@ -643,7 +659,7 @@ public class ForgedReplyProtectionTests {
 
         internal List<byte[]> Received { get { lock (_received) return _received.ToList(); } }
 
-        internal int Port => ((IPEndPoint)_socket.Client.LocalEndPoint!).Port;
+        internal int Port => _port;
 
         internal ClientX CreateClient(int timeout = 5000) {
             var client = new ClientX("127.0.0.1", DnsRequestFormat.DnsOverUDP, timeOutMilliseconds: timeout);
@@ -651,6 +667,20 @@ public class ForgedReplyProtectionTests {
             return client;
         }
 
-        public void Dispose() => _socket.Dispose();
+        public void Dispose() {
+            _socket.Dispose();
+            ForgetServer();
+        }
+
+        /// <summary>The system can give the port of an earlier test server to this one, which has not been asked before.</summary>
+        private void ForgetServer() {
+            var servers = (Dictionary<(IPAddress Local, IPAddress Server, int Port), DnsUdpServerState>)typeof(DnsUdpServerState)
+                .GetField("Servers", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            lock (servers) {
+                foreach (var key in servers.Keys.Where(key => key.Port == _port).ToArray()) {
+                    servers.Remove(key);
+                }
+            }
+        }
     }
 }
