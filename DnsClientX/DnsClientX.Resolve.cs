@@ -276,7 +276,7 @@ namespace DnsClientX {
                             response = await DnsWireResolveTcp.ResolveWireFormatTcp(queryConfiguration.Hostname!, queryConfiguration.Port, name, type, requestDnsSec, wireValidationQuery, Debug, queryConfiguration, cancellationToken,
                                 queryConfiguration.EnableTcpConnectionReuse ? _streamConnectionPool : null).ConfigureAwait(false);
                         } else if (queryConfiguration.RequestFormat == DnsRequestFormat.DnsOverUDP) {
-                            response = await DnsWireResolveUdp.ResolveWireFormatUdp(queryConfiguration.Hostname!, queryConfiguration.Port, name, type, requestDnsSec, wireValidationQuery, Debug, queryConfiguration, 1, cancellationToken, _udpClientPool,
+                            response = await DnsWireResolveUdp.ResolveWireFormatUdp(queryConfiguration.Hostname!, queryConfiguration.Port, name, type, requestDnsSec, wireValidationQuery, Debug, queryConfiguration, 1, cancellationToken,
                                 queryConfiguration.EnableTcpConnectionReuse ? _streamConnectionPool : null).ConfigureAwait(false);
                         } else if (queryConfiguration.RequestFormat == DnsRequestFormat.Multicast) {
                             response = await DnsWireResolveMulticast.ResolveWireFormatMulticast(queryConfiguration.Hostname!, queryConfiguration.Port, name, type, requestDnsSec, wireValidationQuery, Debug, queryConfiguration, cancellationToken).ConfigureAwait(false);
@@ -288,6 +288,7 @@ namespace DnsClientX {
                         }
                         transportClock.Stop();
                         response.TransportElapsed = transportClock.Elapsed;
+                        queryLease?.RecordOutcome(response);
                         if (response.ErrorCode is DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network) {
                             EndpointConfiguration.MarkHostnameUnavailable(queryConfiguration.Hostname);
                         }

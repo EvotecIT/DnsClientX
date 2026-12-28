@@ -97,6 +97,11 @@ namespace DnsClientX {
                 return false;
             }
 
+            // Starting over would send the same number of queries again.
+            if (response.ResolutionLimitReached) {
+                return false;
+            }
+
             if (response.Status == DnsResponseCode.ServerFailure) {
                 if (response.Answers != null && response.Answers.Length > 0) {
                     return false;

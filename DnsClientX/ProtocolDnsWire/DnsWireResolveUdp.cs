@@ -22,11 +22,10 @@ namespace DnsClientX {
         /// <param name="endpointConfiguration">Provide configuration so it can be added to Question for display purposes</param>
         /// <param name="maxRetries">Maximum number of retry attempts.</param>
         /// <param name="cancellationToken">Token used to cancel the operation.</param>
-        /// <param name="clientPool">Optional pool that reuses connected UDP sockets owned by a high-level client.</param>
         /// <param name="streamConnectionPool">Optional owner for persistent TCP fallback connections.</param>
         /// <returns>The DNS response.</returns>
         /// <exception cref="ArgumentNullException"></exception>
-        internal static async Task<DnsResponse> ResolveWireFormatUdp(string dnsServer, int port, string name, DnsRecordType type, bool requestDnsSec, bool validateDnsSec, bool debug, Configuration endpointConfiguration, int maxRetries, CancellationToken cancellationToken, DnsUdpClientPool? clientPool = null, DnsStreamConnectionPool? streamConnectionPool = null) {
+        internal static async Task<DnsResponse> ResolveWireFormatUdp(string dnsServer, int port, string name, DnsRecordType type, bool requestDnsSec, bool validateDnsSec, bool debug, Configuration endpointConfiguration, int maxRetries, CancellationToken cancellationToken, DnsStreamConnectionPool? streamConnectionPool = null) {
             if (string.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name), "Name is null or empty.");
 
             var query = DnsWireQueryBuilder.BuildQuery(name, type, requestDnsSec, endpointConfiguration,
@@ -74,18 +73,10 @@ namespace DnsClientX {
             Exception? lastException = null;
             for (int attempt = 1; attempt <= Math.Max(1, maxRetries); attempt++) {
                 UdpClient? udpClient = null;
-                DnsUdpClientPool.PoolKey poolKey = default;
-                bool reusable = false;
                 try {
-                    if (clientPool != null) {
-                        udpClient = clientPool.Rent(address!, port, endpointConfiguration.LocalEndPoint, out poolKey);
-                    } else {
-                        udpClient = new UdpClient(address!.AddressFamily);
-                        SocketBinding.Bind(udpClient.Client, endpointConfiguration.LocalEndPoint, address.AddressFamily);
-                    }
-                    var responseBuffer = await SendQueryOverUdp(udpClient, queryBytes, address!, port, endpointConfiguration.TimeOut, cancellationToken, connect: clientPool == null, isReply: datagram => IsReplyTo(query, datagram)).ConfigureAwait(false);
+                    udpClient = SocketBinding.CreateUdpClient(address!.AddressFamily, endpointConfiguration.LocalEndPoint);
+                    var responseBuffer = await SendQueryOverUdp(udpClient, queryBytes, address!, port, endpointConfiguration.TimeOut, cancellationToken, isReply: datagram => IsReplyTo(query, datagram)).ConfigureAwait(false);
 
-                    reusable = true;
                     bool usedTcpFallback = endpointConfiguration.UseTcpFallback && IsTruncated(responseBuffer);
                     DnsResponse response;
                     if (!usedTcpFallback) {
@@ -103,10 +94,7 @@ namespace DnsClientX {
                     lastException = ex;
                     if (attempt == maxRetries) break;
                 } finally {
-                    if (udpClient != null) {
-                        if (clientPool != null) clientPool.Return(poolKey, udpClient, reusable);
-                        else udpClient.Dispose();
-                    }
+                    udpClient?.Dispose();
                 }
             }
 
@@ -147,15 +135,11 @@ namespace DnsClientX {
         /// <param name="port"></param>
         /// <param name="timeoutMilliseconds">Timeout in milliseconds.</param>
         /// <param name="cancellationToken">Token used to cancel the operation.</param>
-        /// <param name="connect">Whether this method must connect an unconnected UDP client.</param>
         /// <param name="isReply">Recognizes the reply to this query. Other datagrams are ignored.</param>
         /// <returns>Raw DNS response bytes.</returns>
-        internal static async Task<byte[]> SendQueryOverUdp(UdpClient udpClient, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, bool connect = true, Func<byte[], bool>? isReply = null) {
+        internal static async Task<byte[]> SendQueryOverUdp(UdpClient udpClient, byte[] query, IPAddress ipAddress, int port, int timeoutMilliseconds, CancellationToken cancellationToken, Func<byte[], bool>? isReply = null) {
             // The caller owns udpClient disposal; keep lifetime management in one place.
-            if (connect) {
-                var serverEndpoint = new IPEndPoint(ipAddress, port);
-                udpClient.Connect(serverEndpoint);
-            }
+            udpClient.Connect(new IPEndPoint(ipAddress, port));
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(timeoutMilliseconds);

@@ -53,6 +53,8 @@ namespace DnsClientX {
                     req, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
                 return await DeserializeDnsWireHttpResponse(
                     res, debug, dnsMessage, name, type, endpointConfiguration, deadline.Token).ConfigureAwait(false);
+            } catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested) {
+                return CreateTimeoutResponse(name, type, endpointConfiguration, ex);
             } catch (HttpRequestException ex) {
                 // If the request fails, inspect details to determine the most appropriate DNS response code
                 DnsResponseCode responseCode;
@@ -109,6 +111,27 @@ namespace DnsClientX {
                 response.Error = $"Failed to query type {type} of \"{name}\" => {ex.Message + " " + ex.InnerException?.Message}";
                 return response;
             }
+        }
+
+        /// <summary>
+        /// Reports a query that used up its own timeout as a failed response, as the UDP and TCP transports do.
+        /// </summary>
+        internal static DnsResponse CreateTimeoutResponse(string name, DnsRecordType type,
+            Configuration endpointConfiguration, OperationCanceledException exception) {
+            var response = new DnsResponse {
+                Questions = [new DnsQuestion {
+                    Name = name,
+                    OriginalName = name,
+                    Type = type,
+                    RequestFormat = endpointConfiguration.RequestFormat
+                }],
+                Status = DnsResponseCode.ServerFailure,
+                ErrorCode = DnsQueryErrorCode.Timeout,
+                Exception = exception
+            };
+            response.AddServerDetails(endpointConfiguration);
+            response.Error = $"Failed to query type {type} of \"{name}\" => The HTTP request timed out after {endpointConfiguration.TimeOut} milliseconds.";
+            return response;
         }
 
         /// <summary>

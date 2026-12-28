@@ -3,7 +3,10 @@
 ### Lookups
 
 - A lost UDP packet no longer fails a lookup. The query is sent once more halfway through a timeout of one second or longer, and a late first reply still counts.
-- Stray, duplicate and late UDP replies are ignored instead of failing the query or the next one on the same socket.
+- Stray, duplicate and late UDP replies are ignored instead of failing the query.
+- A DNS over HTTPS connection that died without closing, for example after sleep or a network change, is replaced after one timed-out attempt. Before, every later lookup on that client timed out.
+- When a reused TCP or TLS connection stays silent for half the timeout, the query is also sent on a new connection, so the lookup succeeds without a retry.
+- Parallel TCP and TLS lookups no longer fail when the server closes the connection after each reply.
 - A UDP reply that was cut off inside a record falls back to TCP. Truncated answers are no longer cached.
 - A server that times out or cannot be reached is skipped for `UnavailableCooldown` (one minute by default) with every selection strategy, so the second system DNS server is used. Parallel failures no longer step over a healthy server.
 - With the response cache on, TCP and TLS timeouts no longer take twice as long, and a canceled query returns within about a quarter of a second.
@@ -22,8 +25,14 @@
 - DKIM records without the optional `v=` tag and TLSA records with parentheses are returned as typed records.
 - The first value of a repeated DNS-SD TXT key is used.
 
+### Security
+
+- Every UDP query uses its own randomly chosen source port, also on Windows, where new sockets otherwise get consecutive ports. Before, sequential lookups shared one port, which made forged replies easier.
+- Resolving from the root servers stops after 200 queries, 800 more for DNSSEC validation, or 15 times the timeout (30 seconds by default). At most five name servers without addresses are looked up per referral, three with an address are enough, and such lookups nest at most five deep (CVE-2020-12662).
+
 ### Changed behavior
 
+- A DNS over HTTPS lookup that times out with `retryOnTransient: false` returns a failed response with `ErrorCode` set to `Timeout`, as UDP and TCP lookups do. Before, it threw `TaskCanceledException`. Canceling through the caller's token still throws.
 - `QueryDns` and `QueryDnsStreaming` return a failed response for a name that could not be resolved when the request has several names or types. Before, the exception discarded every answer. A request with one name and type still throws.
 
 ## 2.3.4 - 2026-12-26

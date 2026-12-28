@@ -96,6 +96,55 @@ namespace DnsClientX.Tests {
             Assert.Equal("192.0.2.80", Assert.Single(response.Answers).DataRaw);
         }
 
+        /// <summary>Referrals that keep naming more servers without addresses end at the query limit (CVE-2020-12662).</summary>
+        [Fact]
+        public async Task ResolveFromRoot_BoundsReferralFanOut() {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+            int queries = 0;
+            Task responder = Task.Run(async () => {
+                while (true) {
+                    UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
+                    int number = Interlocked.Increment(ref queries);
+                    var nameServers = new string[10];
+                    for (int index = 0; index < nameServers.Length; index++) nameServers[index] = $"ns{index}.z{number}.test";
+                    await SendAsync(server, ReferralWithoutGlue(received.Buffer, ReadQuestion(received.Buffer).Name, nameServers),
+                        received.RemoteEndPoint, timeout.Token);
+                }
+            }, timeout.Token);
+
+            using var client = new ClientX();
+            client.EndpointConfiguration.EnableQNameMinimization = false;
+            client.EndpointConfiguration.TimeOut = 5000;
+            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+                new[] { "127.0.0.1" }, maxHops: 10, port: port, cancellationToken: timeout.Token);
+
+            Assert.Equal(DnsResponseCode.ServerFailure, response.Status);
+            Assert.Contains("stopped after 200 queries", response.Error, StringComparison.Ordinal);
+            Assert.Equal(200, Volatile.Read(ref queries));
+            Assert.False(DnsQueryDiagnostics.IsTransient(response));
+            timeout.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => responder);
+        }
+
+        /// <summary>Servers that never answer cannot hold one lookup longer than its time limit.</summary>
+        [Fact]
+        public async Task ResolveFromRoot_BoundsTotalTime() {
+            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            // Bound to every loopback address, so no query is refused.
+            using var silent = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
+            int port = ((IPEndPoint)silent.Client.LocalEndPoint!).Port;
+            var servers = new string[100];
+            for (int index = 0; index < servers.Length; index++) servers[index] = $"127.0.0.{index + 1}";
+            using var client = new ClientX();
+            client.EndpointConfiguration.TimeOut = 100;
+            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+                servers, maxHops: 10, port: port, cancellationToken: guard.Token);
+            Assert.Equal(DnsResponseCode.ServerFailure, response.Status);
+            Assert.Contains("stopped after 1.5 seconds", response.Error, StringComparison.Ordinal);
+        }
+
         /// <summary>Additional addresses outside a non-root parent's zone are ignored and resolved independently.</summary>
         [Fact]
         public async Task ResolveFromRoot_RejectsOutOfBailiwickReferralAddress() {

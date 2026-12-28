@@ -177,6 +177,9 @@ namespace DnsClientX {
         [JsonIgnore]
         public bool RequestedAnswerPresent { get; internal set; }
 
+        /// <summary>Whether iterative resolution gave up because it reached its query or time limit.</summary>
+        internal bool ResolutionLimitReached { get; set; }
+
         /// <summary>
         /// Minimum TTL across <see cref="Answers"/> (seconds).
         /// </summary>

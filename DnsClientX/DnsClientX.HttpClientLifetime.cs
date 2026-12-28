@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
@@ -9,13 +10,18 @@ namespace DnsClientX;
 public partial class ClientX {
     private const int MaxRetainedHttpClients = 8;
     private readonly Dictionary<HttpClient, int> _httpClientUseCounts = new();
+    // When each server last answered on a client. An entry without an answer means it was used and stayed silent.
+    private readonly Dictionary<(HttpClient Client, string Host), long> _httpAnswerTimes = new();
+    // Replaced clients whose last requests are still running.
+    private readonly HashSet<HttpClient> _retiredHttpClients = new();
 
     private HttpClientLease AcquireHttpClient(Configuration configuration, bool certificatePolicy) {
         lock (_lock) {
             HttpClient client = GetClient(configuration, certificatePolicy);
             _httpClientUseCounts.TryGetValue(client, out int count);
             _httpClientUseCounts[client] = count + 1;
-            return new HttpClientLease(this, client);
+            string host = $"{configuration.Hostname}:{configuration.Port}";
+            return new HttpClientLease(this, client, host, _httpAnswerTimes.ContainsKey((client, host)));
         }
     }
 
@@ -24,7 +30,39 @@ public partial class ClientX {
             if (!_httpClientUseCounts.TryGetValue(client, out int count)) return;
             if (count == 1) _httpClientUseCounts.Remove(client);
             else _httpClientUseCounts[client] = count - 1;
+            if (count == 1 && _retiredHttpClients.Remove(client)) client.Dispose();
             TrimManagedHttpClients(Client);
+        }
+    }
+
+    // A pooled HTTP/2 or HTTP/3 connection can die without closing, for example after sleep or a network
+    // change, and HttpClient keeps sending requests to it. When a server that was used before has sent nothing
+    // since this lookup began, later lookups get a new client. A server that only stalls one name keeps its own.
+    private void RecordHttpOutcome(HttpClient client, string host, bool usedBefore, long started, DnsResponse response) {
+        lock (_lock) {
+            if (!_managedClients.Contains(client)) return;
+            _httpAnswerTimes.TryGetValue((client, host), out long lastAnswer);
+            if (response.ErrorCode is not (DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network)) {
+                _httpAnswerTimes[(client, host)] = Stopwatch.GetTimestamp();
+                return;
+            }
+            _httpAnswerTimes[(client, host)] = lastAnswer;
+            if (response.ErrorCode != DnsQueryErrorCode.Timeout || !usedBefore || lastAnswer >= started) return;
+            ForgetHttpClient(client);
+            if (ReferenceEquals(Client, client)) Client = null;
+            // The caller's lease is still open, so releasing the last lease disposes the client.
+            _retiredHttpClients.Add(client);
+        }
+    }
+
+    private void ForgetHttpClient(HttpClient client) {
+        _managedClients.Remove(client);
+        _clientTlsPolicies.Remove(client);
+        foreach (DnsSelectionStrategy strategy in _clients.Where(item => ReferenceEquals(item.Value, client)).Select(item => item.Key).ToArray()) {
+            _clients.Remove(strategy);
+        }
+        foreach (var key in _httpAnswerTimes.Keys.Where(item => ReferenceEquals(item.Client, client)).ToArray()) {
+            _httpAnswerTimes.Remove(key);
         }
     }
 
@@ -34,11 +72,7 @@ public partial class ClientX {
         if (_managedClients.Count <= MaxRetainedHttpClients) return;
         foreach (HttpClient candidate in _managedClients.ToArray()) {
             if (ReferenceEquals(candidate, selected) || _httpClientUseCounts.ContainsKey(candidate)) continue;
-            _managedClients.Remove(candidate);
-            _clientTlsPolicies.Remove(candidate);
-            foreach (DnsSelectionStrategy strategy in _clients.Where(item => ReferenceEquals(item.Value, candidate)).Select(item => item.Key).ToArray()) {
-                _clients.Remove(strategy);
-            }
+            ForgetHttpClient(candidate);
             candidate.Dispose();
             if (_managedClients.Count <= MaxRetainedHttpClients) break;
         }
@@ -46,8 +80,18 @@ public partial class ClientX {
 
     private sealed class HttpClientLease : IDisposable {
         private ClientX? _owner;
-        internal HttpClientLease(ClientX owner, HttpClient client) { _owner = owner; Client = client; }
+        private readonly string _host;
+        private readonly bool _usedBefore;
+        private readonly long _started = Stopwatch.GetTimestamp();
+        internal HttpClientLease(ClientX owner, HttpClient client, string host, bool usedBefore) {
+            _owner = owner;
+            Client = client;
+            _host = host;
+            _usedBefore = usedBefore;
+        }
         internal HttpClient Client { get; }
+        internal void RecordOutcome(DnsResponse response) =>
+            _owner?.RecordHttpOutcome(Client, _host, _usedBefore, _started, response);
         public void Dispose() => Interlocked.Exchange(ref _owner, null)?.ReleaseHttpClient(Client);
     }
 }

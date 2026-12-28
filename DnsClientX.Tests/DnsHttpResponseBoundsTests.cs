@@ -134,7 +134,7 @@ public sealed class DnsHttpResponseBoundsTests {
             Assert.Fail("The configured timeout did not stop the response body read.");
         }
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => query);
+        Assert.Equal(DnsQueryErrorCode.Timeout, (await query).ErrorCode);
         Assert.True(stream.WasDisposed);
     }
 

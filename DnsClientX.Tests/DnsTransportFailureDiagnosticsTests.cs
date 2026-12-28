@@ -33,6 +33,32 @@ public sealed class DnsTransportFailureDiagnosticsTests {
         Assert.Equal("timeout.example", Assert.Single(response.Questions).Name);
     }
 
+    /// <summary>A server that never answers gives a timed-out response, while a canceled caller still gets an exception.</summary>
+    [Theory]
+    [InlineData(DnsRequestFormat.DnsOverHttpsJSON)]
+    [InlineData(DnsRequestFormat.DnsOverHttpsJSONPOST)]
+    [InlineData(DnsRequestFormat.DnsOverHttps)]
+    [InlineData(DnsRequestFormat.DnsOverHttpsPOST)]
+#if NET5_0_OR_GREATER
+    [InlineData(DnsRequestFormat.DnsOverHttp2)]
+    [InlineData(DnsRequestFormat.DnsOverHttp3)]
+#endif
+    public async Task SilentHttpServerReturnsTimeout(DnsRequestFormat format) {
+        using var client = new HttpClient(new SilentHandler()) { BaseAddress = new Uri("https://resolver.example/dns-query") };
+        var configuration = new Configuration(client.BaseAddress, format) { TimeOut = 100 };
+
+        DnsResponse response = await Query(client, configuration, CancellationToken.None);
+
+        Assert.Equal(DnsResponseCode.ServerFailure, response.Status);
+        Assert.Equal(DnsQueryErrorCode.Timeout, response.ErrorCode);
+        Assert.IsAssignableFrom<OperationCanceledException>(response.Exception);
+        Assert.Equal("timeout.example", Assert.Single(response.Questions).Name);
+
+        configuration.TimeOut = 10000;
+        using var caller = new CancellationTokenSource(100);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Query(client, configuration, caller.Token));
+    }
+
     /// <summary>Malformed JSON is classified as a response failure for GET and POST.</summary>
     [Theory]
     [InlineData(DnsRequestFormat.DnsOverHttpsJSON)]
@@ -67,6 +93,7 @@ public sealed class DnsTransportFailureDiagnosticsTests {
         configuration.RequestFormat switch {
             DnsRequestFormat.DnsOverHttpsJSON => client.ResolveJsonFormat("timeout.example", DnsRecordType.A, false, false, false, configuration, token),
             DnsRequestFormat.DnsOverHttpsJSONPOST => client.ResolveJsonFormatPost("timeout.example", DnsRecordType.A, false, false, false, configuration, token),
+            DnsRequestFormat.DnsOverHttpsPOST => client.ResolveWireFormatPost("timeout.example", DnsRecordType.A, false, false, false, configuration, token),
             DnsRequestFormat.DnsOverHttps => client.ResolveWireFormatGet("timeout.example", DnsRecordType.A, false, false, false, configuration, token),
 #if NET5_0_OR_GREATER
             DnsRequestFormat.DnsOverHttp2 => client.ResolveWireFormatHttp2("timeout.example", DnsRecordType.A, false, false, false, configuration, token),
@@ -74,6 +101,13 @@ public sealed class DnsTransportFailureDiagnosticsTests {
 #endif
             _ => throw new ArgumentOutOfRangeException(nameof(configuration))
         };
+
+    private sealed class SilentHandler : HttpMessageHandler {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException();
+        }
+    }
 
     private sealed class FailureHandler : HttpMessageHandler {
         private readonly Exception _exception;

@@ -93,7 +93,6 @@ namespace DnsClientX {
         private readonly ConcurrentDictionary<string, DnsQueryFlight<DnsResponse>> _cacheInflight =
             new(StringComparer.Ordinal);
         private readonly bool _cacheEnabled;
-        private readonly DnsUdpClientPool _udpClientPool = new();
         private readonly DnsStreamConnectionPool _streamConnectionPool = new();
         internal Task? TakeAbandonedQuery() => _streamConnectionPool.TakeAbandonedQuery();
 #if NET8_0_OR_GREATER

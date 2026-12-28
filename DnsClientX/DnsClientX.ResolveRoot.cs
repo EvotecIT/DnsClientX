@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -10,6 +11,15 @@ namespace DnsClientX {
     /// Partial <see cref="ClientX"/> class implementing non-recursive resolution from a root-server seed set.
     /// </summary>
     public partial class ClientX {
+        // A referral can name many servers without addresses, and each of those names can lead to another such
+        // referral (NXNSAttack, CVE-2020-12662). These limits keep one lookup from flooding other servers.
+        private const int MaxRootQueries = 200;
+        private const int MaxRootDnsSecQueries = 800;
+        private const int MaxNameServersPerReferral = 5;
+        private const int EnoughNameServersPerReferral = 3;
+        private const int MaxNameServerLookupDepth = 5;
+        private const int MaxRootTimeouts = 15;
+
         /// <summary>
         /// Resolves a DNS name by following validated referrals from a root-server seed set.
         /// </summary>
@@ -138,23 +148,33 @@ namespace DnsClientX {
                 .ToArray();
             if (rootServers.Length == 0) throw new ArgumentException("At least one root-server seed is required.", nameof(servers));
 
+            var clock = Stopwatch.StartNew();
+            TimeSpan timeLimit = TimeSpan.FromMilliseconds((double)EndpointConfiguration.TimeOut * MaxRootTimeouts);
             var state = new RootResolutionState(
                 rootServers,
                 maxHops,
                 port,
                 requestDnsSec || validateDnsSec,
                 enableQNameMinimization,
-                compactAnswersOk);
+                compactAnswersOk,
+                new RootWorkLimit(MaxRootQueries, clock, timeLimit));
             string normalizedName = NormalizeIterativeName(name);
-            DnsResponse response = await ResolveIteratively(
-                normalizedName,
-                type,
-                rootServers,
-                state,
-                cancellationToken).ConfigureAwait(false);
+            DnsResponse response;
+            try {
+                response = await ResolveIteratively(
+                    normalizedName,
+                    type,
+                    rootServers,
+                    state,
+                    cancellationToken).ConfigureAwait(false);
+            } catch (RootWorkLimitException exception) {
+                response = CreateRootLimitFailure(name, type, exception);
+                validateDnsSec = false;
+            }
             response.QNameMinimizedQueryCount = state.MinimizedQueryCount;
             response.QNameMinimizationFallbackCount = state.MinimizationFallbackCount;
             if (validateDnsSec) {
+                var dnsSecLimit = new RootWorkLimit(MaxRootDnsSecQueries, clock, timeLimit);
                 var validator = new DnsSecValidationEngine(async (materialName, materialType, token) => {
                     var materialState = new RootResolutionState(
                         rootServers,
@@ -162,13 +182,18 @@ namespace DnsClientX {
                         port,
                         requestDnsSec: true,
                         enableQNameMinimization,
-                        compactAnswersOk);
-                    return await ResolveIteratively(
-                        NormalizeIterativeName(materialName),
-                        materialType,
-                        rootServers,
-                        materialState,
-                        token).ConfigureAwait(false);
+                        compactAnswersOk,
+                        dnsSecLimit);
+                    try {
+                        return await ResolveIteratively(
+                            NormalizeIterativeName(materialName),
+                            materialType,
+                            rootServers,
+                            materialState,
+                            token).ConfigureAwait(false);
+                    } catch (RootWorkLimitException exception) {
+                        return CreateRootLimitFailure(materialName, materialType, exception);
+                    }
                 }, trustAnchorStorePath: trustAnchorStorePath,
                     signatureVerifier: signatureVerifier,
                     zoneTrustAnchors: zoneTrustAnchors);
@@ -247,6 +272,7 @@ namespace DnsClientX {
                         cancellationToken.ThrowIfCancellationRequested();
                         IterativeQuestion question = SelectIterativeQuestion(
                             name, type, currentBailiwick, state.EnableQNameMinimization);
+                        state.WorkLimit.Take();
                         DnsResponse response = await QueryAuthoritativeServer(
                             server,
                             state.Port,
@@ -278,6 +304,7 @@ namespace DnsClientX {
                             // RFC 9156 permits a full-question fallback for incompatible authorities.
                             // Record the privacy downgrade rather than silently claiming full minimization.
                             state.MinimizationFallbackCount++;
+                            state.WorkLimit.Take();
                             response = await QueryAuthoritativeServer(
                                 server,
                                 state.Port,
@@ -380,18 +407,27 @@ namespace DnsClientX {
                 }
             }
 
+            int usableNameServers = nameServersWithGlue.Count;
+            int lookedUpNameServers = 0;
             foreach (string nameServer in referral.NameServers) {
                 if (nameServersWithGlue.Contains(nameServer)) {
                     continue;
                 }
                 if (state.NameServerAddressCache.TryGetValue(nameServer, out string[]? cachedAddresses)) {
                     addresses.AddRange(cachedAddresses);
+                    if (cachedAddresses.Length > 0) usableNameServers++;
                     continue;
                 }
 
+                if (state.NameServerLookupDepth >= MaxNameServerLookupDepth
+                    || usableNameServers >= EnoughNameServersPerReferral
+                    || lookedUpNameServers >= MaxNameServersPerReferral) {
+                    continue;
+                }
                 if (!state.ActiveNameServerLookups.Add(nameServer)) {
                     continue;
                 }
+                lookedUpNameServers++;
 
                 try {
                     var resolvedAddresses = new List<string>();
@@ -417,6 +453,7 @@ namespace DnsClientX {
                         .ToArray();
                     state.NameServerAddressCache[nameServer] = result;
                     addresses.AddRange(result);
+                    if (result.Length > 0) usableNameServers++;
                 } finally {
                     state.ActiveNameServerLookups.Remove(nameServer);
                 }
@@ -481,7 +518,6 @@ namespace DnsClientX {
                 configuration,
                 maxRetries: 1,
                 cancellationToken,
-                _udpClientPool,
                 configuration.EnableTcpConnectionReuse ? _streamConnectionPool : null).ConfigureAwait(false);
         }
 
@@ -628,6 +664,40 @@ namespace DnsClientX {
             };
         }
 
+        private static DnsResponse CreateRootLimitFailure(string name, DnsRecordType type, RootWorkLimitException exception) {
+            DnsResponse response = CreateRootFailure(name, type, exception.Message);
+            response.ResolutionLimitReached = true;
+            return response;
+        }
+
+        /// <summary>Counts the queries of one lookup, including those for name-server addresses, and its total time.</summary>
+        private sealed class RootWorkLimit {
+            private readonly int _maximum;
+            private readonly Stopwatch _clock;
+            private readonly TimeSpan _timeLimit;
+            private int _sent;
+
+            internal RootWorkLimit(int maximum, Stopwatch clock, TimeSpan timeLimit) {
+                _maximum = maximum;
+                _clock = clock;
+                _timeLimit = timeLimit;
+            }
+
+            internal void Take() {
+                if (Interlocked.Increment(ref _sent) > _maximum) {
+                    throw new RootWorkLimitException($"Iterative resolution stopped after {_maximum} queries.");
+                }
+                if (_clock.Elapsed > _timeLimit) {
+                    throw new RootWorkLimitException(FormattableString.Invariant(
+                        $"Iterative resolution stopped after {_timeLimit.TotalSeconds:0.###} seconds."));
+                }
+            }
+        }
+
+        private sealed class RootWorkLimitException : Exception {
+            internal RootWorkLimitException(string message) : base(message) { }
+        }
+
         private sealed class RootResolutionState {
             internal RootResolutionState(
                 string[] rootServers,
@@ -636,6 +706,7 @@ namespace DnsClientX {
                 bool requestDnsSec,
                 bool enableQNameMinimization,
                 bool compactAnswersOk,
+                RootWorkLimit workLimit,
                 Dictionary<string, string[]>? nameServerAddressCache = null,
                 HashSet<string>? activeNameServerLookups = null) {
                 RootServers = rootServers;
@@ -644,6 +715,7 @@ namespace DnsClientX {
                 RequestDnsSec = requestDnsSec;
                 EnableQNameMinimization = enableQNameMinimization;
                 CompactAnswersOk = compactAnswersOk;
+                WorkLimit = workLimit;
                 NameServerAddressCache = nameServerAddressCache
                     ?? new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
                 ActiveNameServerLookups = activeNameServerLookups
@@ -656,6 +728,8 @@ namespace DnsClientX {
             internal bool RequestDnsSec { get; }
             internal bool EnableQNameMinimization { get; }
             internal bool CompactAnswersOk { get; }
+            internal RootWorkLimit WorkLimit { get; }
+            internal int NameServerLookupDepth { get; private set; }
             internal int Hops { get; set; }
             internal int MinimizedQueryCount { get; set; }
             internal int MinimizationFallbackCount { get; set; }
@@ -673,8 +747,11 @@ namespace DnsClientX {
                     RequestDnsSec,
                     EnableQNameMinimization,
                     CompactAnswersOk,
+                    WorkLimit,
                     NameServerAddressCache,
-                    ActiveNameServerLookups);
+                    ActiveNameServerLookups) {
+                    NameServerLookupDepth = NameServerLookupDepth + 1
+                };
             }
         }
 
