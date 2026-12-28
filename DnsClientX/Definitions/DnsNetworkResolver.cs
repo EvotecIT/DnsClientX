@@ -38,8 +38,11 @@ public sealed class DnsNetworkResolver {
     /// <summary>Gets the encrypted transports, preferred ones first. Empty when the network gives only a name.</summary>
     public IReadOnlyList<DnsServiceBinding> Bindings { get; }
 
-    /// <summary>Gets whether this system can use one of the advertised transports, so <see cref="CreateConfiguration"/> works.</summary>
-    public bool IsSupported => Bindings.Any(binding => UnsupportedReason(binding) == null);
+    /// <summary>
+    /// Gets whether <see cref="CreateConfiguration"/> works without arguments: this system can use one of the transports,
+    /// and one of the addresses is not link-local.
+    /// </summary>
+    public bool IsSupported => Bindings.Any(binding => UnsupportedReason(binding) == null) && Addresses.Any(address => !address.IsIPv6LinkLocal);
 
     /// <summary>Asks the DHCP client of Windows for the encrypted resolvers that IPv4 networks advertise.</summary>
     /// <param name="cancellationToken">Ends the wait. Windows can take up to two minutes when the DHCP server is silent.</param>
@@ -156,7 +159,8 @@ public sealed class DnsNetworkResolver {
             byte[] name = reader.ReadBytes(ReadLength());
             // The name uses the same form as the target of an SVCB record, and the rest is its parameters.
             SvcbRecord record = DnsSvcbCodec.Read(new DnsWireReader(priority.Concat(name).ToArray()));
-            if (record.Parameters.Count > 0 || record.Target == ".") {
+            // The name becomes part of a URL, so characters such as '/' would change the host.
+            if (record.Parameters.Count > 0 || Uri.CheckHostName(record.Target.TrimEnd('.')) != UriHostNameType.Dns) {
                 return;
             }
             if (reader.IsAtEnd) {

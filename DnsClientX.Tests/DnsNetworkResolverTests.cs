@@ -52,6 +52,20 @@ public class DnsNetworkResolverTests {
         Assert.Equal(2, Assert.Single(DnsNetworkResolver.ParseDhcpV4(option)).Priority);
     }
 
+    /// <summary>A name that is not a host name is left out, because it could change the URL of the resolver.</summary>
+    [Theory]
+    [InlineData(':')]
+    [InlineData('/')]
+    [InlineData('@')]
+    [InlineData('?')]
+    [InlineData('#')]
+    public void NameThatIsNotAHostNameIsLeftOut(char character) {
+        byte[] option = V4(1, "0A000001", DohAndDot);
+        option[7] = (byte)character;
+
+        Assert.Empty(DnsNetworkResolver.ParseDhcpV4(option));
+    }
+
     /// <summary>The name must fill its field exactly, without compression, and data can end at any point.</summary>
     [Fact]
     public void BrokenDataNeverThrows() {
@@ -104,6 +118,7 @@ public class DnsNetworkResolverTests {
     public void LinkLocalAddressNeedsItsInterface() {
         DnsNetworkResolver resolver = DnsNetworkResolver.ParseDhcpV6(Hex("0001 000D" + Name + "0010 FE800000000000000000000000000001" + Dot))!;
 
+        Assert.False(resolver.IsSupported);
         Assert.Throws<InvalidOperationException>(() => resolver.CreateConfiguration());
         Assert.Equal("fe80::1%7", resolver.CreateConfiguration(address: new IPAddress(resolver.Addresses[0].GetAddressBytes(), 7)).Hostname);
     }
