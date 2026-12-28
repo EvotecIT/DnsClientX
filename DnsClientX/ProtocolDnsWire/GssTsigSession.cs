@@ -32,6 +32,7 @@ internal sealed class GssTsigSession : DnsTsigAuthenticator, IDisposable {
         // The server keeps the login under this name, so it must be unique.
         var session = new GssTsigSession(DnsWireNameCodec.Normalize(Guid.NewGuid().ToString("N") + ".sig"),
             options.CreateContext(serverName));
+        Task step = Task.CompletedTask;
         try {
             byte[]? incoming = null;
             byte[]? response = null;
@@ -42,10 +43,17 @@ internal sealed class GssTsigSession : DnsTsigAuthenticator, IDisposable {
                 if (!complete) {
                     byte[]? token = incoming;
                     // Asking for a ticket can wait for a domain controller.
-                    (outgoing, complete) = await Task.Run(() => {
+                    Task<(byte[]?, bool)> login = Task.Run(() => {
                         byte[]? next = session._context.Step(token, out bool done);
                         return (next, done);
-                    }, cancellationToken).ConfigureAwait(false);
+                    });
+                    step = login;
+                    var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (cancellationToken.Register(() => canceled.TrySetResult(true))) {
+                        await Task.WhenAny(login, canceled.Task).ConfigureAwait(false);
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    (outgoing, complete) = await login.ConfigureAwait(false);
                 }
                 if (outgoing == null || outgoing.Length == 0) {
                     break;
@@ -64,7 +72,15 @@ internal sealed class GssTsigSession : DnsTsigAuthenticator, IDisposable {
             DnsTsig.VerifyResponse(response, id, session, Array.Empty<byte>());
             return session;
         } catch {
-            session.Dispose();
+            if (step.IsCompleted) {
+                session.Dispose();
+            } else {
+                // The system call can't be interrupted, so after a cancellation the login is closed when the call returns.
+                _ = step.ContinueWith(finished => {
+                    _ = finished.Exception;
+                    session.Dispose();
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
             throw;
         }
     }

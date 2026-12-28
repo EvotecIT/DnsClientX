@@ -81,6 +81,43 @@ public class GssTsigTests {
         Assert.True(Assert.Single(contexts).Disposed);
     }
 
+    /// <summary>A login that waits for a domain controller can be canceled, and is closed only when the wait ends.</summary>
+    [Fact]
+    public async Task WaitingLoginCanBeCanceled() {
+        using var server = new Server(1, Fault.None);
+        using ClientX client = server.CreateClient(out List<StandInContext> contexts);
+        Func<string, NetworkCredential?, IGssSecurityContext> create = client.EndpointConfiguration.GssTsig!.ContextFactory!;
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        client.EndpointConfiguration.GssTsig = new GssTsigOptions {
+            ServerName = "dc01.example.com",
+            ContextFactory = (name, credential) => {
+                IGssSecurityContext context = create(name, credential);
+                contexts[0].BeforeStep = () => {
+                    started.Set();
+                    release.Wait();
+                };
+                return context;
+            }
+        };
+        using var cancellation = new CancellationTokenSource();
+        try {
+            Task<DnsResponse> update = client.UpdateRecordAsync("example.com", "www.example.com", DnsRecordType.A, "192.0.2.10",
+                cancellationToken: cancellation.Token);
+            Assert.True(await Task.Run(() => started.Wait(10000)));
+            cancellation.Cancel();
+
+            Assert.Same(update, await Task.WhenAny(update, Task.Delay(10000)));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => update);
+            Assert.False(contexts[0].Disposed);
+        } finally {
+            release.Set();
+        }
+
+        Assert.True(await Task.Run(() => SpinWait.SpinUntil(() => contexts[0].Disposed, 10000)));
+        Assert.Equal(0, server.Logins);
+    }
+
     /// <summary>Settings that can't work are reported before anything is sent.</summary>
     [Fact]
     public async Task WrongSettingsAreReportedBeforeTheLogin() {
@@ -148,8 +185,10 @@ public class GssTsigTests {
 
         internal string ServerName { get; }
         internal bool Disposed { get; private set; }
+        internal Action? BeforeStep { get; set; }
 
         public byte[]? Step(byte[]? incoming, out bool complete) {
+            BeforeStep?.Invoke();
             Assert.Equal(_step == 0 ? null : new[] { (byte)(100 + _step) }, incoming);
             complete = _step == _rounds;
             return complete ? null : new[] { (byte)++_step };
