@@ -641,7 +641,7 @@ public class ForgedReplyProtectionTests {
         private readonly List<byte[]> _received = new();
 
         internal Server(Action<byte[], Action<byte[]>> reply, int port = 0) {
-            _socket = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
+            _socket = TestUtilities.KeepReceiving(new UdpClient(new IPEndPoint(IPAddress.Loopback, port)));
             _port = ((IPEndPoint)_socket.Client.LocalEndPoint!).Port;
             ForgetServer();
             _ = Task.Run(async () => {
