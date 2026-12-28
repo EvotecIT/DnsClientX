@@ -155,7 +155,7 @@ namespace DnsClientX {
         /// <summary>Looks a cached name up again without keeping the caller waiting. A failure leaves the cached answer as it is.</summary>
         private void RefreshInBackground(string executionKey, Func<CancellationToken, Task<DnsResponse>> query) {
             // The refresh belongs to no caller, so it does not inherit a trace or audit context.
-            using (ExecutionContext.SuppressFlow()) {
+            using (ExecutionContext.IsFlowSuppressed() ? default(IDisposable) : ExecutionContext.SuppressFlow()) {
                 _ = Task.Run(async () => {
                     try {
                         await DnsQueryFlight<DnsResponse>.JoinAsync(_cacheInflight, executionKey, query, CancellationToken.None).ConfigureAwait(false);

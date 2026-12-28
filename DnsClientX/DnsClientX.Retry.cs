@@ -44,6 +44,9 @@ namespace DnsClientX {
                     T result = await action().ConfigureAwait(false);
                     if (result is DnsResponse response && IsTransientResponse(response)) {
                         lastResult = result;
+                        // This reply is newer than the failures before it.
+                        lastException = null;
+                        lastDnsClientException = null;
                         if (attempt == maxRetries) break;
 
                         onRetry?.Invoke(DescribeRetryReason(response));

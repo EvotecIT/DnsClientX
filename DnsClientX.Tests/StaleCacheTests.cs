@@ -141,7 +141,12 @@ public class StaleCacheTests {
         var clock = Stopwatch.StartNew();
 
         while (clock.Elapsed < TimeSpan.FromSeconds(6)) {
-            DnsResponse[] responses = await Task.WhenAll(client.Resolve(name), client.Resolve(name));
+            Task<DnsResponse[]> lookups;
+            // The caller may have suppressed the flow of its context already.
+            using (ExecutionContext.SuppressFlow()) {
+                lookups = Task.WhenAll(client.Resolve(name), client.Resolve(name));
+            }
+            DnsResponse[] responses = await lookups;
             Assert.All(responses, response => Assert.Equal(DnsResponseSource.Cache, response.ResponseSource));
             if (clock.Elapsed < TimeSpan.FromSeconds(4)) Assert.Equal(1, server.Received);
             await Task.Delay(40);
@@ -233,6 +238,8 @@ public class StaleCacheTests {
         Assert.Equal(1, unused.Requests);
         Assert.Equal(2, used.Requests);
         Assert.Equal(!lastServerReplies, response.ResponseSource == DnsResponseSource.StaleCache);
+        // The result is the reply of the last server, not the earlier timeout.
+        Assert.NotEqual(DnsQueryErrorCode.Timeout, response.ErrorCode);
     }
 
     private sealed class ScriptedTransport : IDnsWireTransport {
@@ -245,7 +252,7 @@ public class StaleCacheTests {
             Requests++;
             if (Fail != null) {
                 Fail();
-                throw new DnsClientException("No reply.", new DnsResponse { Status = DnsResponseCode.ServerFailure, ErrorCode = DnsQueryErrorCode.Timeout });
+                throw new TimeoutException("No reply.");
             }
             byte[] reply = TestUtilities.CreateResponseFromQuery(query, (ushort)(0x8180 | (int)Status));
             if (Status == DnsResponseCode.NoError) {
