@@ -55,7 +55,8 @@ namespace DnsClientX {
             try {
                 _lastAuditEntryContext.Value = null;
                 DnsResponse response;
-                string? staleKey = null;
+                // Expired answers that may be used, one for each server that could not be reached.
+                var staleKeys = new List<string>();
 
                 if (retryOnTransient) {
                     try {
@@ -71,11 +72,11 @@ namespace DnsClientX {
                                 try {
                                     DnsResponse attempt = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
                                     usedHost = attempt.ServerAddress;
-                                    staleKey ??= attempt.StaleCacheKey;
+                                    KeepStaleKey(staleKeys, attempt);
                                     return attempt;
                                 } catch (DnsClientException ex) {
                                     usedHost = ex.Response?.ServerAddress;
-                                    staleKey ??= ex.Response?.StaleCacheKey;
+                                    KeepStaleKey(staleKeys, ex.Response);
                                     throw;
                                 }
                             },
@@ -95,12 +96,15 @@ namespace DnsClientX {
                         && TryUseStale(ex.Response, ex.Response.StaleCacheKey, name, out DnsResponse? stale)) {
                         response = stale;
                     }
-                    staleKey = response.StaleCacheKey;
+                    KeepStaleKey(staleKeys, response);
                 }
 
                 // Looked up only now, because the answer can become too old during the attempts.
-                if (TryUseStale(response, staleKey, name, out DnsResponse? expired)) {
-                    response = expired;
+                foreach (string staleKey in staleKeys) {
+                    if (TryUseStale(response, staleKey, name, out DnsResponse? expired)) {
+                        response = expired;
+                        break;
+                    }
                 }
                 telemetry?.Complete(response);
                 return response;
@@ -125,6 +129,15 @@ namespace DnsClientX {
         private void OfferStale(DnsResponse response, string cacheKey) {
             if (MaxStaleAge > TimeSpan.Zero && IsUnreachable(response)) {
                 response.StaleCacheKey = cacheKey;
+            }
+        }
+
+        private static void KeepStaleKey(List<string> keys, DnsResponse? attempt) {
+            if (attempt?.StaleCacheKey is string key) {
+                keys.Add(key);
+            } else {
+                // A server replied, so the earlier failures no longer matter.
+                keys.Clear();
             }
         }
 

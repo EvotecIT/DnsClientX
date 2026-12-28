@@ -205,6 +205,52 @@ public class StaleCacheTests {
         Assert.Equal(retry ? 3 : 2, handler.Requests);
     }
 
+    /// <summary>Another server's expired answer is used when the first server has none, unless a server replied last.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EveryServerThatFailedIsConsidered(bool lastServerReplies) {
+        var unused = new ScriptedTransport();
+        var used = new ScriptedTransport();
+        using var client = new ClientX(new Configuration("192.0.2.53", DnsRequestFormat.DnsCrypt) { WireTransport = used }, enableCache: true) {
+            MaxStaleAge = TimeSpan.FromHours(1)
+        };
+        string name = NewName();
+        Assert.Equal(DnsResponseSource.Network, (await client.Resolve(name)).ResponseSource);
+        await Task.Delay(1100);
+        client.EndpointConfiguration.WireTransport = unused;
+        unused.Fail = () => client.EndpointConfiguration.WireTransport = used;
+        used.Fail = lastServerReplies ? null : () => { };
+        used.Status = DnsResponseCode.ServerFailure;
+
+        DnsResponse response = await client.Resolve(name, retryOnTransient: true, maxRetries: 2, retryDelayMs: 1);
+
+        Assert.Equal(1, unused.Requests);
+        Assert.Equal(2, used.Requests);
+        Assert.Equal(!lastServerReplies, response.ResponseSource == DnsResponseSource.StaleCache);
+    }
+
+    private sealed class ScriptedTransport : IDnsWireTransport {
+        public DnsRequestFormat RequestFormat => DnsRequestFormat.DnsCrypt;
+        internal Action? Fail { get; set; }
+        internal DnsResponseCode Status { get; set; }
+        internal int Requests { get; private set; }
+
+        public Task<DnsWireTransportResponse> QueryAsync(byte[] query, CancellationToken cancellationToken = default) {
+            Requests++;
+            if (Fail != null) {
+                Fail();
+                throw new DnsClientException("No reply.", new DnsResponse { Status = DnsResponseCode.ServerFailure, ErrorCode = DnsQueryErrorCode.Timeout });
+            }
+            byte[] reply = TestUtilities.CreateResponseFromQuery(query, (ushort)(0x8180 | (int)Status));
+            if (Status == DnsResponseCode.NoError) {
+                reply[7] = 1;
+                reply = reply.Concat(new byte[] { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 192, 0, 2, 1 }).ToArray();
+            }
+            return Task.FromResult(new DnsWireTransportResponse(reply, Transport.Udp));
+        }
+    }
+
     private sealed class FailingAfterFirstHandler : HttpMessageHandler {
         internal int Requests { get; private set; }
 
