@@ -46,7 +46,7 @@ internal sealed class GssTsigSession : DnsTsigAuthenticator, IDisposable {
                     Task<(byte[]?, bool)> login = Task.Run(() => {
                         byte[]? next = session._context.Step(token, out bool done);
                         return (next, done);
-                    });
+                    }, cancellationToken);
                     step = login;
                     var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (cancellationToken.Register(() => canceled.TrySetResult(true))) {
