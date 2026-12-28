@@ -27,6 +27,13 @@ namespace DnsClientX {
         /// Select an endpoint uniformly at random for each query. If that endpoint fails, the
         /// remaining endpoints are tried once in randomized cyclic order.
         /// </summary>
-        Random
+        Random,
+        /// <summary>
+        /// Ask the first endpoint, and ask the next one too when no answer arrives within
+        /// <see cref="MultiResolverOptions.HedgeDelay"/> or the endpoint fails. The first successful response wins and
+        /// the other queries are canceled. This is nearly as fast as <see cref="FirstSuccess"/> when an endpoint is slow
+        /// or down, and usually sends a single query.
+        /// </summary>
+        Hedged
     }
 }

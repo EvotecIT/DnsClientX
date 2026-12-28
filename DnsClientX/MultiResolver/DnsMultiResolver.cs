@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace DnsClientX {
     /// <summary>
-    /// Multi-endpoint resolver supporting racing, sequential fallback, round-robin, and random strategies.
+    /// Multi-endpoint resolver supporting racing, hedged queries, sequential fallback, round-robin, and random strategies.
     /// </summary>
     public sealed class DnsMultiResolver : IDnsMultiResolver, IDisposable {
         internal static Func<DnsResolverEndpoint, string, DnsRecordType, CancellationToken, Task<DnsResponse>>? ResolveOverride;
@@ -88,6 +88,7 @@ namespace DnsClientX {
                 MultiResolverStrategy.SequentialFallback => QuerySequentialAsync(name, type, ct),
                 MultiResolverStrategy.RoundRobin => QueryRoundRobinAsync(name, type, ct),
                 MultiResolverStrategy.Random => QueryRandomAsync(name, type, ct),
+                MultiResolverStrategy.Hedged => QueryHedgedAsync(name, type, ct),
                 _ => QueryFirstSuccessAsync(name, type, ct)
             };
         }
@@ -178,6 +179,42 @@ namespace DnsClientX {
             }
 
             return bestError ?? MakeError(name, type, DnsQueryErrorCode.ServFail, "All endpoints failed");
+        }
+
+        private async Task<DnsResponse> QueryHedgedAsync(string name, DnsRecordType type, CancellationToken ct) {
+            var running = new List<Task<(DnsResponse resp, DnsResolverEndpoint ep)>>();
+            using var globalCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            DnsResponse? bestError = null;
+            int next = 0;
+            while (true) {
+                if (next < _endpoints.Length && running.Count < _options.MaxParallelism) {
+                    running.Add(InvokeEndpoint(_endpoints[next++], name, type, globalCts.Token));
+                }
+                if (running.Count == 0) {
+                    return bestError ?? MakeError(name, type, DnsQueryErrorCode.ServFail, "All endpoints failed");
+                }
+
+                Task<Task<(DnsResponse resp, DnsResolverEndpoint ep)>> answer = Task.WhenAny(running);
+                if (next < _endpoints.Length && running.Count < _options.MaxParallelism) {
+                    using var waiting = CancellationTokenSource.CreateLinkedTokenSource(globalCts.Token);
+                    Task delay = Task.Delay(_options.HedgeDelay, waiting.Token);
+                    if (await Task.WhenAny(answer, delay).ConfigureAwait(false) == delay) {
+                        ct.ThrowIfCancellationRequested();
+                        continue;
+                    }
+                    waiting.Cancel();
+                }
+
+                Task<(DnsResponse resp, DnsResolverEndpoint ep)> finished = await answer.ConfigureAwait(false);
+                running.Remove(finished);
+                (DnsResponse resp, _) = await finished.ConfigureAwait(false);
+                if (IsTerminal(resp)) {
+                    globalCts.Cancel();
+                    _ = ObserveAsync(running);
+                    return resp;
+                }
+                bestError = ChooseBetterError(bestError, resp);
+            }
         }
 
         private async Task<DnsResponse> QuerySequentialAsync(string name, DnsRecordType type, CancellationToken ct) {
