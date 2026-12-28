@@ -24,10 +24,6 @@
 - JSON queries send the checking-disabled flag and the client subnet.
 - The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
 
-### Encrypted resolvers of the network
-
-- `DnsNetworkResolver` reads encrypted resolvers that a network advertises through DHCP (DNR, RFC 9463) and creates a configuration that checks their certificate name. It asks the DHCP client on Windows and accepts the option data on other systems.
-
 ### Requests with several names
 
 - A retry repeats only the names that failed and keeps the other answers.
@@ -50,6 +46,10 @@
 - Wire-format queries over TLS, HTTPS and gRPC are padded to a multiple of 128 bytes (RFC 8467), as DNS over QUIC queries already were. `Configuration.PadEncryptedQueries` turns it off.
 - Every UDP query opens its own socket, and the operating system picks the source port unless `LocalEndPoint` sets a fixed one. Windows picks consecutive ports by default, so the client asks it for random ones. A Windows version without that option keeps consecutive ports. Before, sequential lookups shared one port, which made forged replies easier.
 - Resolving from the root servers stops after 200 queries, 800 more for DNSSEC validation, or 15 times the timeout (30 seconds by default). These limits apply to each attempt; an attempt that reaches one is not retried. Resends and the TCP fallback of a query are not counted separately. At most five name servers without addresses are looked up per referral, three with an address are enough, and such lookups nest at most five deep (CVE-2020-12662).
+
+### Encrypted resolvers of the network
+
+- `DnsNetworkResolver` reads encrypted resolvers that a network advertises through DHCP (DNR, RFC 9463) and creates a configuration that checks their certificate name. It asks the DHCP client on Windows and accepts the option data on other systems.
 
 ### Changed behavior
 
