@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -118,12 +119,26 @@ namespace DnsClientX {
 
         /// <summary>Whether no server gave an answer. A refusal, a failed validation or any other reply is one.</summary>
         private static bool IsUnreachable(DnsResponse response) {
+            if (IsAuthenticationFailure(response.Exception)) {
+                // Someone answered with a wrong certificate. An old answer must not hide that.
+                return false;
+            }
             if (response.ErrorCode is DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network) {
                 return true;
             }
             // 22: the resolver could not reach an authoritative server. 23: network error (RFC 8914).
             return response.Status == DnsResponseCode.ServerFailure && !response.DnsSecValidationAttempted
                 && response.ExtendedDnsErrorInfo.Any(error => error.Code is 22 or 23);
+        }
+
+        private static bool IsAuthenticationFailure(Exception? exception) {
+            for (Exception? current = exception; current != null; current = current.InnerException) {
+                // .NET Framework reports a wrong certificate of an HTTPS server as a WebException.
+                if (current is AuthenticationException or WebException { Status: WebExceptionStatus.TrustFailure or WebExceptionStatus.SecureChannelFailure }) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void OfferStale(DnsResponse response, string cacheKey) {

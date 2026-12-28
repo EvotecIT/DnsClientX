@@ -263,6 +263,28 @@ public class StaleCacheTests {
         }
     }
 
+    /// <summary>A server that shows a wrong certificate is reported and not hidden by an expired answer.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WrongCertificateIsNotHidden(bool frameworkError) {
+        using var handler = new FailingAfterFirstHandler(frameworkError
+            ? new WebException("The certificate is not trusted.", WebExceptionStatus.TrustFailure)
+            : new System.Security.Authentication.AuthenticationException("The certificate is not trusted."));
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://resolver.example/dns-query") };
+        using var client = new ClientX(new Configuration("https://resolver.example/dns-query", DnsRequestFormat.DnsOverHttps),
+            enableCache: true) { MaxStaleAge = TimeSpan.FromHours(1) };
+        InjectClient(client, http);
+        string name = NewName();
+        await client.Resolve(name);
+        await Task.Delay(1100);
+
+        DnsResponse response = await client.Resolve(name, retryOnTransient: false);
+
+        Assert.NotEqual(DnsResponseSource.StaleCache, response.ResponseSource);
+        Assert.NotEqual(DnsResponseCode.NoError, response.Status);
+    }
+
     private sealed class FailingAfterFirstHandler : HttpMessageHandler {
         private readonly Exception _cause;
 

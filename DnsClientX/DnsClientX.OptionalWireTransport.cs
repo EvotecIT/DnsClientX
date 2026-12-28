@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -51,5 +50,5 @@ public partial class ClientX {
     /// <summary>Whether a provider got no reply. A server that failed authentication is not one of these.</summary>
     private static bool IsConnectionFailure(Exception exception) =>
         exception is TimeoutException or SocketException or IOException or HttpRequestException
-        && exception.InnerException is not AuthenticationException;
+        && !IsAuthenticationFailure(exception);
 }
