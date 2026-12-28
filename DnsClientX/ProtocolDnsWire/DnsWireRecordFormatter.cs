@@ -50,7 +50,9 @@ namespace DnsClientX {
                     case DnsRecordType.URI:
                         return FormatUri(reader);
                     case DnsRecordType.LOC:
-                        return FormatLoc(reader);
+                        return TryFormatLoc(reader, out string location)
+                            ? location
+                            : FormatUnknown(new DnsWireReader(message, offset, checked(offset + length)));
                     case DnsRecordType.DNSKEY:
                     case DnsRecordType.CDNSKEY:
                         return FormatDnsKey(reader);
@@ -169,23 +171,31 @@ namespace DnsClientX {
             return $"{priority} {weight} {target}";
         }
 
-        private static string FormatLoc(DnsWireReader reader) {
-            if (reader.End - reader.Position != 16) throw new DnsClientException("LOC version 0 RDATA must be exactly 16 bytes.");
-            byte version = reader.ReadByte();
-            if (version != 0) throw new DnsClientException($"Unsupported LOC version {version}.");
+        /// <summary>RFC 1876 defines only version 0. Any other data is kept as it is, so the rest of the reply stays usable.</summary>
+        private static bool TryFormatLoc(DnsWireReader reader, out string location) {
+            location = string.Empty;
+            if (reader.End - reader.Position != 16 || reader.ReadByte() != 0) {
+                return false;
+            }
             byte size = reader.ReadByte();
             byte horizontalPrecision = reader.ReadByte();
             byte verticalPrecision = reader.ReadByte();
             uint latitude = reader.ReadUInt32();
             uint longitude = reader.ReadUInt32();
             uint altitude = reader.ReadUInt32();
+            if (!TryDecodeLocPrecision(size, out decimal sizeMeters)
+                || !TryDecodeLocPrecision(horizontalPrecision, out decimal horizontalMeters)
+                || !TryDecodeLocPrecision(verticalPrecision, out decimal verticalMeters)) {
+                return false;
+            }
             string lat = FormatCoordinate((long)latitude - 0x80000000L, 'N', 'S');
             string lon = FormatCoordinate((long)longitude - 0x80000000L, 'E', 'W');
             decimal altitudeMeters = (altitude - 10000000m) / 100m;
-            return $"{lat} {lon} {altitudeMeters.ToString("0.00", CultureInfo.InvariantCulture)}m " +
-                   $"{DecodeLocPrecision(size).ToString("0.00", CultureInfo.InvariantCulture)}m " +
-                   $"{DecodeLocPrecision(horizontalPrecision).ToString("0.00", CultureInfo.InvariantCulture)}m " +
-                   $"{DecodeLocPrecision(verticalPrecision).ToString("0.00", CultureInfo.InvariantCulture)}m";
+            location = $"{lat} {lon} {altitudeMeters.ToString("0.00", CultureInfo.InvariantCulture)}m " +
+                   $"{sizeMeters.ToString("0.00", CultureInfo.InvariantCulture)}m " +
+                   $"{horizontalMeters.ToString("0.00", CultureInfo.InvariantCulture)}m " +
+                   $"{verticalMeters.ToString("0.00", CultureInfo.InvariantCulture)}m";
+            return true;
         }
 
         private static string FormatCoordinate(long milliseconds, char positive, char negative) {
@@ -197,13 +207,19 @@ namespace DnsClientX {
             return $"{degrees} {minutes} {seconds.ToString("0.000", CultureInfo.InvariantCulture)} {direction}";
         }
 
-        private static decimal DecodeLocPrecision(byte value) {
+        private static bool TryDecodeLocPrecision(byte value, out decimal meters) {
             int mantissa = (value >> 4) & 0x0F;
             int exponent = value & 0x0F;
-            if (mantissa > 9 || exponent > 9) throw new DnsClientException("LOC precision has an invalid mantissa or exponent.");
+            meters = 0;
+            if (mantissa > 9 || exponent > 9) {
+                return false;
+            }
             decimal centimeters = mantissa;
-            for (int i = 0; i < exponent; i++) centimeters *= 10m;
-            return centimeters / 100m;
+            for (int i = 0; i < exponent; i++) {
+                centimeters *= 10m;
+            }
+            meters = centimeters / 100m;
+            return true;
         }
 
         private static string FormatDnsKey(DnsWireReader reader) {

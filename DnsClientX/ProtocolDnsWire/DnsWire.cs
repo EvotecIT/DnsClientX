@@ -114,7 +114,15 @@ namespace DnsClientX {
                 questionClasses[i] = queryClass;
             }
 
-            if (query != null) {
+            // Some servers send only a header, and perhaps EDNS data, with an error code such as FORMERR or REFUSED.
+            int headerCode = flags & 0x000F;
+            bool errorWithoutQuestion = query != null && questionCount == 0 && answerCount == 0 && authorityCount == 0
+                && headerCode != (int)DnsResponseCode.NoError && headerCode != (int)DnsResponseCode.NXDomain;
+            if (errorWithoutQuestion) {
+                questions = new[] {
+                    new DnsQuestion { Name = query!.Name, OriginalName = query.Name, Type = query.Type, Class = query.QueryClass }
+                };
+            } else if (query != null) {
                 if (questionCount != 1) throw new DnsClientException($"DNS response contains {questionCount} questions; exactly one was expected.");
                 if (!string.Equals(DnsWireNameCodec.Canonical(questions[0].Name), DnsWireNameCodec.Canonical(query.Name), StringComparison.Ordinal) ||
                     questions[0].Type != query.Type || questionClasses[0] != query.QueryClass) {
@@ -125,6 +133,9 @@ namespace DnsClientX {
             DnsWireResourceRecord[] answerRecords = ReadRecords(reader, answerCount, opcode == 5);
             DnsWireResourceRecord[] authorityRecords = ReadRecords(reader, authorityCount, opcode == 5);
             DnsWireResourceRecord[] additionalRecords = ReadRecords(reader, additionalCount);
+            if (errorWithoutQuestion && Array.Exists(additionalRecords, record => record.Type != DnsRecordType.OPT)) {
+                throw new DnsClientException("DNS response contains records but no question.");
+            }
             if (Array.Exists(answerRecords, record => record.Type == DnsRecordType.OPT) ||
                 Array.Exists(authorityRecords, record => record.Type == DnsRecordType.OPT)) {
                 throw new DnsClientException("The OPT pseudo-record is only valid in the additional section.");

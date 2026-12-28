@@ -111,6 +111,13 @@ namespace DnsClientX.Tests {
             return Nsec3ForZone(name, next, Root, false, types);
         }
 
+        /// <summary>A signed root denial with one hash iteration more than the validator accepts.</summary>
+        internal DnsResponse RootNsec3OverIterationLimit(string name) {
+            byte iterations = (byte)(DnsSecProof.MaxSupportedNsec3Iterations + 1);
+            byte[] data = new byte[] { 1, 0, 0, iterations, 0, 20 }.Concat(Hash("z")).Concat(Bitmap(new[] { DnsRecordType.NS })).ToArray();
+            return Signed(Base32(Hash(name)) + ".", DnsRecordType.NSEC3, data, key: Root, authority: true);
+        }
+
         internal DnsResponse CompactNsec3(string name, params DnsRecordType[] types) {
             byte[] hash = Hash(name);
             byte[] nextHash = (byte[])hash.Clone();
