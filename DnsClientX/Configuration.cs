@@ -296,6 +296,12 @@ namespace DnsClientX {
         public TsigKey? TsigKey { get; set; }
 
         /// <summary>
+        /// Gets or sets the Kerberos login that signs RFC 2136 updates, as secure dynamic updates of Active Directory need.
+        /// It can't be combined with <see cref="TsigKey"/> and doesn't apply to zone transfers.
+        /// </summary>
+        public GssTsigOptions? GssTsig { get; set; }
+
+        /// <summary>
         /// Gets or sets the client certificate offered for mutual authentication during RFC 9103 XFR-over-TLS.
         /// </summary>
         public X509Certificate2? ZoneTransferClientCertificate { get; set; }
