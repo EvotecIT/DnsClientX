@@ -38,6 +38,8 @@ public class LookupReliabilityTests {
             otherOpcode[2] |= 0x22;
             send(otherOpcode);
             send(Answer(query));
+            // The client has closed its socket by now.
+            Thread.Sleep(50);
             send(Answer(query));
         });
         using ClientX client = server.CreateClient(2000);
@@ -412,7 +414,7 @@ public class LookupReliabilityTests {
 
         internal Server(Action<byte[], Action<byte[]>> reply, IPAddress? address = null, int port = 0) {
             address ??= IPAddress.Loopback;
-            _socket = new UdpClient(new IPEndPoint(address, port));
+            _socket = TestUtilities.KeepReceiving(new UdpClient(new IPEndPoint(address, port)));
             _ = Task.Run(async () => {
                 try {
                     while (true) {

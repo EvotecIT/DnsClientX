@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -79,6 +80,41 @@ namespace DnsClientX {
                 cancellationToken);
         }
 
+        /// <summary>
+        /// Resolves a DNS name from the root servers like <see cref="ResolveFromRoot(string, DnsRecordType, IEnumerable{string}, int, int, bool, bool, CancellationToken)"/>
+        /// and returns every query on the way, including the ones for name-server addresses and DNSSEC records.
+        /// </summary>
+        /// <param name="name">Domain name to trace.</param>
+        /// <param name="type">Record type to trace.</param>
+        /// <param name="servers">Optional root-server addresses.</param>
+        /// <param name="maxHops">Maximum referral and alias hops.</param>
+        /// <param name="port">Port used for every server.</param>
+        /// <param name="validateDnsSec">Whether to validate the answer with DNSSEC, which takes more queries.</param>
+        /// <param name="cancellationToken">Token used to cancel the operation.</param>
+        /// <returns>The result and the queries. A lookup that fails is returned as well, so that its queries show why.</returns>
+        public async Task<DnsRootTrace> TraceFromRootAsync(
+            string name,
+            DnsRecordType type = DnsRecordType.A,
+            IEnumerable<string>? servers = null,
+            int maxHops = Configuration.DefaultIterativeMaxHops,
+            int port = 53,
+            bool validateDnsSec = false,
+            CancellationToken cancellationToken = default) {
+            var steps = new List<DnsRootTraceStep>();
+            var clock = Stopwatch.StartNew();
+            DnsResponse response = await ResolveFromRootWithTelemetry(
+                name,
+                type,
+                servers,
+                maxHops,
+                port,
+                requestDnsSec: validateDnsSec,
+                validateDnsSec,
+                cancellationToken,
+                trace: steps).ConfigureAwait(false);
+            return new DnsRootTrace(name, type, response, steps, clock.Elapsed);
+        }
+
         private async Task<DnsResponse> ResolveFromRootWithTelemetry(
             string name,
             DnsRecordType type,
@@ -88,7 +124,8 @@ namespace DnsClientX {
             bool requestDnsSec,
             bool validateDnsSec,
             CancellationToken cancellationToken,
-            Configuration? queryConfiguration = null) {
+            Configuration? queryConfiguration = null,
+            List<DnsRootTraceStep>? trace = null) {
             ThrowIfDisposed();
             if (type == DnsRecordType.NXNAME) throw new ArgumentException("NXNAME is a denial bitmap signal and cannot be queried.", nameof(type));
             queryConfiguration ??= EndpointConfiguration.CreateQuerySnapshot(name);
@@ -110,7 +147,8 @@ namespace DnsClientX {
                     queryConfiguration.Rfc5011TrustAnchorStorePath,
                     queryConfiguration.DnsSecSignatureVerifier,
                     queryConfiguration.DnsSecTrustAnchors,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    trace).ConfigureAwait(false);
                 telemetry?.Complete(response);
                 return response;
             } catch (Exception ex) {
@@ -132,7 +170,8 @@ namespace DnsClientX {
             string? trustAnchorStorePath,
             IDnsSecSignatureVerifier? signatureVerifier,
             IReadOnlyList<DnsSecZoneTrustAnchor>? zoneTrustAnchors,
-            CancellationToken cancellationToken) {
+            CancellationToken cancellationToken,
+            List<DnsRootTraceStep>? trace = null) {
             if (string.IsNullOrWhiteSpace(name)) throw new ArgumentNullException(nameof(name));
             if (maxHops <= 0) throw new ArgumentOutOfRangeException(nameof(maxHops));
             if (port <= 0 || port > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(port));
@@ -161,7 +200,7 @@ namespace DnsClientX {
                 requestDnsSec || validateDnsSec,
                 enableQNameMinimization,
                 compactAnswersOk,
-                new RootWorkLimit(MaxRootQueries));
+                new RootWorkLimit(MaxRootQueries)) { Trace = trace };
             string normalizedName = NormalizeIterativeName(name);
             DnsResponse response;
             try {
@@ -191,7 +230,7 @@ namespace DnsClientX {
                         requestDnsSec: true,
                         enableQNameMinimization,
                         compactAnswersOk,
-                        dnsSecLimit);
+                        dnsSecLimit) { Trace = trace, Purpose = DnsRootTracePurpose.DnsSec };
                     try {
                         DnsResponse material = await ResolveIteratively(
                             NormalizeIterativeName(materialName),
@@ -278,25 +317,27 @@ namespace DnsClientX {
             try {
                 IReadOnlyList<string> currentServers = startingServers;
                 string currentBailiwick = ".";
+                string currentZone = ".";
                 DnsResponse? lastResponse = null;
                 bool rejectedNonAuthoritativeTerminal = false;
                 bool lookupsLimited = false;
                 Referral? referralWithMoreServers = null;
                 while (state.Hops < state.MaxHops) {
                     Referral? referral = null;
+                    DnsRootTraceStep? step = null;
                     bool advancedMinimization = false;
                     foreach (string server in currentServers) {
                         cancellationToken.ThrowIfCancellationRequested();
                         IterativeQuestion question = SelectIterativeQuestion(
                             name, type, currentBailiwick, state.EnableQNameMinimization);
                         state.WorkLimit.Take();
+                        step = state.AddStep(currentZone, server, name, question.Name, question.Type);
                         DnsResponse response = await QueryAuthoritativeServer(
                             server,
-                            state.Port,
                             question.Name,
                             question.Type,
-                            state.RequestDnsSec,
-                            state.CompactAnswersOk,
+                            state,
+                            step,
                             cancellationToken).ConfigureAwait(false);
                         if (!question.IsFinal) state.MinimizedQueryCount++;
                         lastResponse = response;
@@ -314,6 +355,7 @@ namespace DnsClientX {
                                 // this candidate. Keep the same servers and reveal just one more label.
                                 currentBailiwick = question.Name;
                                 state.Hops++;
+                                if (step != null) step.Outcome = DnsRootTraceOutcome.SameZone;
                                 advancedMinimization = true;
                                 break;
                             }
@@ -322,13 +364,13 @@ namespace DnsClientX {
                             // Record the privacy downgrade rather than silently claiming full minimization.
                             state.MinimizationFallbackCount++;
                             state.WorkLimit.Take();
+                            step = state.AddStep(currentZone, server, name, name, type);
                             response = await QueryAuthoritativeServer(
                                 server,
-                                state.Port,
                                 name,
                                 type,
-                                state.RequestDnsSec,
-                                state.CompactAnswersOk,
+                                state,
+                                step,
                                 cancellationToken).ConfigureAwait(false);
                             lastResponse = response;
                         }
@@ -336,11 +378,16 @@ namespace DnsClientX {
                         bool hasRequestedAnswer = HasRequestedAnswer(response, name, type);
                         string? aliasTarget = FindAliasTarget(response, name);
                         if (response.IsAuthoritativeAnswer && hasRequestedAnswer) {
+                            if (step != null) step.Outcome = DnsRootTraceOutcome.Answer;
                             state.ValidationSegments.Add(new RootDnsSecSegment(response, name, type, aliasOnly: false));
                             return response;
                         }
 
                         if (response.IsAuthoritativeAnswer && aliasTarget != null) {
+                            if (step != null) {
+                                step.Outcome = DnsRootTraceOutcome.Alias;
+                                step.AliasTarget = aliasTarget;
+                            }
                             state.ValidationSegments.Add(new RootDnsSecSegment(response, name, type, aliasOnly: true));
                             state.Hops++;
                             DnsResponse aliasResponse = await ResolveIteratively(
@@ -359,6 +406,10 @@ namespace DnsClientX {
                         }
 
                         if (response.IsAuthoritativeAnswer) {
+                            if (step != null && response.Status is (DnsResponseCode.NoError or DnsResponseCode.NXDomain)) {
+                                step.Outcome = response.Status == DnsResponseCode.NoError
+                                    ? DnsRootTraceOutcome.NoRecords : DnsRootTraceOutcome.NameDoesNotExist;
+                            }
                             state.ValidationSegments.Add(new RootDnsSecSegment(response, name, type, aliasOnly: false));
                             return response;
                         }
@@ -401,6 +452,11 @@ namespace DnsClientX {
                     }
 
                     state.Hops++;
+                    if (step != null) {
+                        step.Outcome = DnsRootTraceOutcome.Referral;
+                        step.ReferralZone = referral.Zone;
+                        step.NameServers = referral.NameServers;
+                    }
                     string referralKey = $"{name}|{type}|{referral.Zone}|{string.Join(",", referral.NameServers)}";
                     if (!state.VisitedReferrals.Add(referralKey)) {
                         referral.Response.ResolutionLimitReached |= lookupsLimited;
@@ -409,6 +465,7 @@ namespace DnsClientX {
 
                     (string[] nextServers, bool nextLimited, bool moreAvailable) = await ResolveReferralServers(
                         referral, state, includeAll: false, cancellationToken).ConfigureAwait(false);
+                    if (step != null) step.NextServers = nextServers;
                     // A limit reached at any step can be why a later one fails.
                     lookupsLimited |= nextLimited;
                     referralWithMoreServers = moreAvailable ? referral : null;
@@ -422,6 +479,7 @@ namespace DnsClientX {
                     }
                     currentServers = nextServers;
                     currentBailiwick = referral.Zone;
+                    currentZone = referral.Zone;
                 }
 
                 DnsResponse unfinished = lastResponse ?? CreateRootFailure(name, type, "The iterative resolution hop limit was reached.");
@@ -555,37 +613,63 @@ namespace DnsClientX {
 
         private async Task<DnsResponse> QueryAuthoritativeServer(
             string server,
-            int port,
             string name,
             DnsRecordType type,
-            bool requestDnsSec,
-            bool compactAnswersOk,
+            RootResolutionState state,
+            DnsRootTraceStep? step,
             CancellationToken cancellationToken) {
             var configuration = new Configuration(server, DnsRequestFormat.DnsOverUDP) {
-                Port = port,
+                Port = state.Port,
                 UseTcpFallback = true,
                 RecursionDesired = false,
                 UseDnsCookies = EndpointConfiguration.UseDnsCookies && (EndpointConfiguration.EdnsOptions?.EnableEdns ?? true),
                 RandomizeQueryNameCase = EndpointConfiguration.RandomizeQueryNameCase,
-                EdnsOptions = requestDnsSec ? new EdnsOptions { CompactAnswersOk = compactAnswersOk } : null,
+                EdnsOptions = state.RequestDnsSec ? new EdnsOptions { CompactAnswersOk = state.CompactAnswersOk } : null,
                 TimeOut = EndpointConfiguration.TimeOut,
                 LocalEndPoint = EndpointConfiguration.LocalEndPoint == null
                     ? null
                     : new IPEndPoint(EndpointConfiguration.LocalEndPoint.Address, EndpointConfiguration.LocalEndPoint.Port)
             };
             configuration.SelectHostNameStrategy();
-            return await DnsWireResolveUdp.ResolveWireFormatUdp(
-                server,
-                port,
-                name,
-                type,
-                requestDnsSec,
-                validateDnsSec: false,
-                Debug,
-                configuration,
-                maxRetries: 1,
-                cancellationToken,
-                configuration.EnableTcpConnectionReuse ? _streamConnectionPool : null).ConfigureAwait(false);
+            long started = step == null ? 0 : Stopwatch.GetTimestamp();
+            DnsResponse response;
+            try {
+                response = await DnsWireResolveUdp.ResolveWireFormatUdp(
+                    server,
+                    state.Port,
+                    name,
+                    type,
+                    state.RequestDnsSec,
+                    validateDnsSec: false,
+                    Debug,
+                    configuration,
+                    maxRetries: 1,
+                    cancellationToken,
+                    configuration.EnableTcpConnectionReuse ? _streamConnectionPool : null).ConfigureAwait(false);
+            } catch (OperationCanceledException) when (step != null) {
+                // The caller gets the trace only when the time limit of the whole lookup ended this query.
+                step.Error = "The time limit of the lookup was reached.";
+                throw;
+            } finally {
+                if (step != null) {
+                    // TimeSpan.FromSeconds rounds to whole milliseconds on .NET Framework.
+                    step.Duration = TimeSpan.FromTicks((long)((Stopwatch.GetTimestamp() - started) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
+                }
+            }
+            if (step != null) {
+                step.Error = string.IsNullOrEmpty(response.Error) ? null : response.Error;
+                // Without a message, nothing was sent or no reply could be read.
+                if (response.WireMessage is { Length: > 0 }) {
+                    // Copied, because the final response later gets the records of its aliases and authenticated lifetimes.
+                    step.Outcome = DnsRootTraceOutcome.Rejected;
+                    step.Status = response.Status;
+                    step.IsAuthoritative = response.IsAuthoritativeAnswer;
+                    step.Answers = (response.Answers ?? Array.Empty<DnsAnswer>()).ToArray();
+                    step.Authorities = (response.Authorities ?? Array.Empty<DnsAnswer>()).ToArray();
+                    step.Additional = (response.Additional ?? Array.Empty<DnsAnswer>()).ToArray();
+                }
+            }
+            return response;
         }
 
         internal static Referral? FindReferral(
@@ -787,6 +871,9 @@ namespace DnsClientX {
             internal bool CompactAnswersOk { get; }
             internal RootWorkLimit WorkLimit { get; }
             internal int NameServerLookupDepth { get; private set; }
+            /// <summary>Collects the queries for a trace. Null for an ordinary lookup.</summary>
+            internal List<DnsRootTraceStep>? Trace { get; set; }
+            internal DnsRootTracePurpose Purpose { get; set; }
             internal int Hops { get; set; }
             internal int MinimizedQueryCount { get; set; }
             internal int MinimizationFallbackCount { get; set; }
@@ -807,8 +894,18 @@ namespace DnsClientX {
                     WorkLimit,
                     NameServerAddressCache,
                     ActiveNameServerLookups) {
-                    NameServerLookupDepth = NameServerLookupDepth + 1
+                    NameServerLookupDepth = NameServerLookupDepth + 1,
+                    Trace = Trace,
+                    Purpose = DnsRootTracePurpose.NameServerAddress
                 };
+            }
+
+            // Added before the query is sent, so a trace that runs out of time also shows its last server.
+            internal DnsRootTraceStep? AddStep(string zone, string server, string target, string name, DnsRecordType type) {
+                if (Trace == null) return null;
+                var step = new DnsRootTraceStep(Purpose, NameServerLookupDepth, zone, server, target, name, type);
+                Trace.Add(step);
+                return step;
             }
         }
 

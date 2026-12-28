@@ -12,6 +12,18 @@ using System.Runtime.InteropServices;
 
 namespace DnsClientX.Tests {
     internal static class TestUtilities {
+        /// <summary>
+        /// Lets a UDP server go on after a reply to a client that has already closed its socket. Windows otherwise reports
+        /// that at the next receive.
+        /// </summary>
+        internal static UdpClient KeepReceiving(UdpClient server) {
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
+                const int udpConnectionReset = unchecked((int)0x9800000C); // SIO_UDP_CONNRESET
+                server.Client.IOControl((IOControlCode)udpConnectionReset, new byte[4], null);
+            }
+            return server;
+        }
+
         /// <summary>Receives from the captured socket so legacy UdpClient disposal cannot clear the async completion target.</summary>
         internal static async Task<UdpReceiveResult> ReceiveUdpAsync(Socket? socket) {
             if (socket == null) {

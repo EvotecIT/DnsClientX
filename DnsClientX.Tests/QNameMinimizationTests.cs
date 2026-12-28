@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -12,6 +13,60 @@ namespace DnsClientX.Tests {
     /// <summary>Exercises RFC 9156 behavior through the real iterative UDP path.</summary>
     [Collection("NoParallel")]
     public class QNameMinimizationTests {
+        /// <summary>A failed trace shows the silent and refusing servers, and the lookups for name-server addresses.</summary>
+        [Fact]
+        public async Task TraceFromRoot_ShowsWhyALookupFails() {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+            Task responder = Task.Run(async () => {
+                for (int index = 0; index < 4; index++) {
+                    UdpReceiveResult received = await ReceiveAsync(server, timeout.Token);
+                    byte[] response = index switch {
+                        0 => ReferralWithoutGlue(received.Buffer, "example.com", "ns1.example.com"),
+                        1 => Address(received.Buffer, "ns1.example.com", new byte[] { 127, 0, 0, 1 }),
+                        2 => NoData(received.Buffer, "example.com"),
+                        _ => ServerFailure(received.Buffer)
+                    };
+                    await SendAsync(server, response, received.RemoteEndPoint, timeout.Token);
+                }
+            }, timeout.Token);
+
+            using var client = new ClientX();
+            client.EndpointConfiguration.EnableQNameMinimization = false;
+            client.EndpointConfiguration.TimeOut = 1000;
+            // Nothing listens on the first address.
+            DnsRootTrace trace = await client.TraceFromRootAsync("www.example.com", servers: new[] { "127.0.0.2", "127.0.0.1" },
+                port: port, cancellationToken: timeout.Token);
+            await responder;
+
+            Assert.Equal(DnsResponseCode.ServerFailure, trace.Response.Status);
+            Assert.Equal(new[] {
+                ("127.0.0.2", "www.example.com", 0, DnsRootTraceOutcome.NoReply),
+                ("127.0.0.1", "www.example.com", 0, DnsRootTraceOutcome.Referral),
+                ("127.0.0.2", "ns1.example.com", 1, DnsRootTraceOutcome.NoReply),
+                ("127.0.0.1", "ns1.example.com", 1, DnsRootTraceOutcome.Answer),
+                ("127.0.0.2", "ns1.example.com", 1, DnsRootTraceOutcome.NoReply),
+                ("127.0.0.1", "ns1.example.com", 1, DnsRootTraceOutcome.NoRecords),
+                ("127.0.0.1", "www.example.com", 0, DnsRootTraceOutcome.Rejected)
+            }, trace.Steps.Select(step => (step.Server, step.Name, step.Depth, step.Outcome)));
+            Assert.Null(trace.Steps[0].Status);
+            Assert.NotNull(trace.Steps[0].Error);
+            Assert.Equal(DnsResponseCode.ServerFailure, trace.Steps[6].Status);
+            Assert.Equal(DnsRootTracePurpose.NameServerAddress, trace.Steps[2].Purpose);
+        }
+
+        /// <summary>A server name without an address is not reported as a reply.</summary>
+        [Fact]
+        public async Task TraceFromRoot_ReportsAServerNameWithoutAddress() {
+            using var client = new ClientX();
+
+            DnsRootTrace trace = await client.TraceFromRootAsync("example.com", servers: new[] { "invalid name" });
+
+            Assert.All(trace.Steps, step => Assert.Equal((DnsRootTraceOutcome.NoReply, (DnsResponseCode?)null), (step.Outcome, step.Status)));
+            Assert.NotNull(trace.Steps[0].Error);
+        }
+
         /// <summary>The resolver reveals one label at a time and sends the final type only to the authoritative zone.</summary>
         [Fact]
         public async Task ResolveFromRoot_MinimizesDelegationQueries() {
@@ -35,11 +90,20 @@ namespace DnsClientX.Tests {
             }, timeout.Token);
 
             using var client = new ClientX();
-            DnsResponse response = await client.ResolveFromRoot(
+            DnsRootTrace trace = await client.TraceFromRootAsync(
                 "www.example.com", DnsRecordType.A, new[] { "127.0.0.1" },
                 maxHops: 10, port: port, cancellationToken: timeout.Token);
             await responder;
+            DnsResponse response = trace.Response;
 
+            Assert.Equal(new[] {
+                (".", "com", DnsRootTraceOutcome.Referral),
+                ("com", "example.com", DnsRootTraceOutcome.Referral),
+                ("example.com", "www.example.com", DnsRootTraceOutcome.SameZone),
+                ("example.com", "www.example.com", DnsRootTraceOutcome.Answer)
+            }, trace.Steps.Select(step => (step.Zone, step.Name, step.Outcome)));
+            Assert.Equal(("com", "127.0.0.1"), (trace.Steps[0].ReferralZone, Assert.Single(trace.Steps[0].NextServers)));
+            Assert.All(trace.Steps, step => Assert.True(step.Target == "www.example.com" && step.Duration > TimeSpan.Zero));
             Assert.Equal(new[] {
                 ("com", DnsRecordType.NS),
                 ("example.com", DnsRecordType.NS),
@@ -342,10 +406,14 @@ namespace DnsClientX.Tests {
             }
             using var client = new ClientX();
             client.EndpointConfiguration.TimeOut = 100;
-            DnsResponse response = await client.ResolveFromRoot("www.example.com", DnsRecordType.A,
+            DnsRootTrace trace = await client.TraceFromRootAsync("www.example.com", DnsRecordType.A,
                 servers, maxHops: 10, port: port, cancellationToken: guard.Token);
-            Assert.Equal(DnsResponseCode.ServerFailure, response.Status);
-            Assert.Contains("stopped after 1.5 seconds", response.Error, StringComparison.Ordinal);
+            Assert.Equal(DnsResponseCode.ServerFailure, trace.Response.Status);
+            Assert.Contains("stopped after 1.5 seconds", trace.Response.Error, StringComparison.Ordinal);
+            // The query that the time limit ended has its time and reason as well.
+            Assert.All(trace.Steps, step => Assert.True(step.Duration > TimeSpan.Zero && step.Error != null));
+            // The limit can also be reached between two queries. The last one then has its own timeout.
+            Assert.Matches("The time limit of the lookup was reached|timed out", trace.Steps[trace.Steps.Count - 1].Error!);
         }
 
         /// <summary>Additional addresses outside a non-root parent's zone are ignored and resolved independently.</summary>

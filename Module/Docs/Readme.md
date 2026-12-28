@@ -121,3 +121,10 @@ Runs a single DNS query against each candidate, highlights answer mismatches, ap
 Validates resolver endpoint catalog inputs without querying DNS.
 
 Checks inline resolver endpoints, resolver endpoint files, and resolver endpoint URLs using the same parser used by probe and benchmark workflows.
+
+### [Trace-Dns](Trace-Dns.md)
+Follows a name from the root DNS servers to its answer and shows every query.
+
+Asks the root servers first and follows each referral, as a recursive resolver does without its cache.
+Every query is returned with the server, its reply and the time it took, so a broken delegation or a silent name server is
+easy to find. A lookup that fails still returns its queries. DNS over UDP port 53 to the internet must be allowed.

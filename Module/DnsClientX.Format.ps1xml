@@ -56,5 +56,19 @@
         <TableColumnItem><PropertyName>AverageMs</PropertyName><FormatString>{0:N2}</FormatString></TableColumnItem><TableColumnItem><PropertyName>TotalQueries</PropertyName></TableColumnItem><TableColumnItem><PropertyName>IsRecommended</PropertyName></TableColumnItem>
       </TableColumnItems></TableRowEntry></TableRowEntries></TableControl>
     </View>
+    <View>
+      <Name>DnsRootTraceSteps</Name><ViewSelectedBy><TypeName>DnsClientX.DnsRootTraceStep</TypeName></ViewSelectedBy>
+      <TableControl><TableHeaders>
+        <TableColumnHeader><Label>Zone</Label></TableColumnHeader><TableColumnHeader><Label>Server</Label></TableColumnHeader>
+        <TableColumnHeader><Label>Name</Label></TableColumnHeader><TableColumnHeader><Label>Type</Label><Width>8</Width></TableColumnHeader>
+        <TableColumnHeader><Label>Outcome</Label><Width>16</Width></TableColumnHeader><TableColumnHeader><Label>ms</Label><Width>6</Width><Alignment>Right</Alignment></TableColumnHeader>
+        <TableColumnHeader><Label>Result</Label></TableColumnHeader>
+      </TableHeaders><TableRowEntries><TableRowEntry><TableColumnItems>
+        <TableColumnItem><ScriptBlock>('  ' * $_.Depth) + $_.Zone</ScriptBlock></TableColumnItem><TableColumnItem><PropertyName>Server</PropertyName></TableColumnItem>
+        <TableColumnItem><PropertyName>Name</PropertyName></TableColumnItem><TableColumnItem><PropertyName>Type</PropertyName></TableColumnItem><TableColumnItem><PropertyName>Outcome</PropertyName></TableColumnItem>
+        <TableColumnItem><ScriptBlock>[math]::Round($_.Duration.TotalMilliseconds)</ScriptBlock></TableColumnItem>
+        <TableColumnItem><ScriptBlock>$step = $_; switch ("$($step.Outcome)") { 'Referral' { $step.ReferralZone } 'Alias' { $step.AliasTarget } 'Answer' { $step.Answers.Data -join ', ' } 'Rejected' { $step.Status } 'NoReply' { $step.Error } }</ScriptBlock></TableColumnItem>
+      </TableColumnItems></TableRowEntry></TableRowEntries></TableControl>
+    </View>
   </ViewDefinitions>
 </Configuration>
