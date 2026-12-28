@@ -8,8 +8,8 @@
 - A server that times out or cannot be reached is skipped for `UnavailableCooldown` (one minute by default) with every selection strategy, so the second system DNS server is used. Parallel failures no longer step over a healthy server.
 - With the response cache on, TCP and TLS timeouts no longer take twice as long, and a canceled query returns within about a quarter of a second.
 - Names such as `-a.example` and `xn--a.example` can be queried.
-- The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
 - JSON queries send the checking-disabled flag and the client subnet.
+- The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
 
 ### Requests with several names
 

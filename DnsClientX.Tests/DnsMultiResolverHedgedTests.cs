@@ -43,11 +43,20 @@ public class DnsMultiResolverHedgedTests {
 
     /// <summary>The first server still wins when it answers before the second.</summary>
     [Fact]
-    public Task LateAnswerOfTheFirstServerCounts() => RunAsync(TimeSpan.FromMilliseconds(20), 2, async (resolver, asked) => {
-        DnsResponse response = await resolver.QueryAsync("example.com", DnsRecordType.A);
-        Assert.Equal("e1", response.UsedEndpoint!.Host);
-        Assert.Equal(new[] { "e1", "e2" }, asked);
-    }, host => (host == "e1" ? TimeSpan.FromMilliseconds(300) : Never, DnsResponseCode.NoError));
+    public async Task LateAnswerOfTheFirstServerCounts() {
+        var secondAsked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await RunAsync(TimeSpan.FromMilliseconds(20), 2, async (resolver, asked) => {
+            DnsResponse response = await resolver.QueryAsync("example.com", DnsRecordType.A);
+            Assert.Equal("e1", response.UsedEndpoint!.Host);
+            Assert.Equal(new[] { "e1", "e2" }, asked);
+        }, host => (host == "e1" ? TimeSpan.Zero : Never, DnsResponseCode.NoError), beforeAnswer: host => {
+            if (host == "e1") {
+                return secondAsked.Task;
+            }
+            secondAsked.TrySetResult(true);
+            return Task.CompletedTask;
+        });
+    }
 
     /// <summary>A failure moves on at once, without waiting for the delay.</summary>
     [Fact]
@@ -84,12 +93,15 @@ public class DnsMultiResolverHedgedTests {
     }, _ => (Never, DnsResponseCode.NoError));
 
     private static async Task RunAsync(TimeSpan delay, int parallelism, Func<DnsMultiResolver, ConcurrentQueue<string>, Task> test,
-        Func<string, (TimeSpan Delay, DnsResponseCode Code)> server, Action? onCanceled = null) {
+        Func<string, (TimeSpan Delay, DnsResponseCode Code)> server, Action? onCanceled = null, Func<string, Task>? beforeAnswer = null) {
         var asked = new ConcurrentQueue<string>();
         DnsMultiResolver.ResolveOverride = async (endpoint, name, type, token) => {
             asked.Enqueue(endpoint.Host!);
             (TimeSpan wait, DnsResponseCode code) = server(endpoint.Host!);
             try {
+                if (beforeAnswer != null) {
+                    await Task.WhenAny(beforeAnswer(endpoint.Host!), Task.Delay(Timeout.Infinite, token));
+                }
                 await Task.Delay(wait, token);
             } catch (OperationCanceledException) {
                 onCanceled?.Invoke();
