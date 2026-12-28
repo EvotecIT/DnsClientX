@@ -5,7 +5,7 @@ using DnsClientX.DnsSec.EdDsa;
 
 namespace DnsClientX.Tests;
 
-/// <summary>Verifies portable ECDSA using the public RFC 6605 DNSSEC examples.</summary>
+/// <summary>Verifies built-in and portable ECDSA using the public RFC 6605 DNSSEC examples.</summary>
 public class DnsSecEcdsaProviderTests {
     /// <summary>Both RFC fixed-width signatures validate on every target and reject tampering.</summary>
     [Theory]
@@ -25,8 +25,10 @@ public class DnsSecEcdsaProviderTests {
         Assert.Equal(tag, key.KeyTag);
         Assert.True(provider.Verify(algorithm, keyBytes, data, signatureBytes));
         Assert.True(DnsSecCrypto.Verify(key, data, signatureBytes, provider));
+        Assert.True(DnsSecCrypto.Verify(key, data, signatureBytes));
         data[data.Length - 1] ^= 1;
         Assert.False(DnsSecCrypto.Verify(key, data, signatureBytes, provider));
+        Assert.False(DnsSecCrypto.Verify(key, data, signatureBytes));
         Assert.False(provider.Verify(algorithm, new byte[keyBytes.Length], data, signatureBytes));
         Assert.False(provider.Verify(algorithm, keyBytes, data, new byte[signatureBytes.Length - 1]));
         Assert.False(provider.Verify(algorithm, keyBytes, data, new byte[signatureBytes.Length]));
@@ -38,11 +40,7 @@ public class DnsSecEcdsaProviderTests {
         var configuration = new Configuration(DnsEndpoint.Cloudflare);
         Assert.Contains(DnsKeyAlgorithm.RSASHA256, configuration.SupportedDnsSecAlgorithms);
         Assert.DoesNotContain(DnsKeyAlgorithm.ED25519, configuration.SupportedDnsSecAlgorithms);
-#if NET5_0_OR_GREATER
         Assert.Contains(DnsKeyAlgorithm.ECDSAP256SHA256, configuration.SupportedDnsSecAlgorithms);
-#else
-        Assert.DoesNotContain(DnsKeyAlgorithm.ECDSAP256SHA256, configuration.SupportedDnsSecAlgorithms);
-#endif
         configuration.UseEdDsaDnsSec();
         Assert.Equal(new[] { DnsKeyAlgorithm.RSASHA1, DnsKeyAlgorithm.RSASHA1NSEC3SHA1,
             DnsKeyAlgorithm.RSASHA256, DnsKeyAlgorithm.RSASHA512, DnsKeyAlgorithm.ECDSAP256SHA256,
