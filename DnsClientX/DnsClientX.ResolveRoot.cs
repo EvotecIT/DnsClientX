@@ -403,17 +403,21 @@ namespace DnsClientX {
                     state.Hops++;
                     string referralKey = $"{name}|{type}|{referral.Zone}|{string.Join(",", referral.NameServers)}";
                     if (!state.VisitedReferrals.Add(referralKey)) {
+                        referral.Response.ResolutionLimitReached |= lookupsLimited;
                         return referral.Response;
                     }
 
-                    (string[] nextServers, lookupsLimited, bool moreAvailable) = await ResolveReferralServers(
+                    (string[] nextServers, bool nextLimited, bool moreAvailable) = await ResolveReferralServers(
                         referral, state, includeAll: false, cancellationToken).ConfigureAwait(false);
+                    // A limit reached at any step can be why a later one fails.
+                    lookupsLimited |= nextLimited;
                     referralWithMoreServers = moreAvailable ? referral : null;
-                    if (nextServers.Length == 0 && lookupsLimited) {
+                    if (nextServers.Length == 0 && nextLimited) {
                         return CreateRootLimitFailure(name, type,
                             $"Iterative resolution found no address within its limit of name-server lookups for {referral.Zone}.");
                     }
                     if (nextServers.Length == 0) {
+                        referral.Response.ResolutionLimitReached |= lookupsLimited;
                         return referral.Response;
                     }
                     currentServers = nextServers;
@@ -464,9 +468,13 @@ namespace DnsClientX {
                     }
                     continue;
                 }
+                if (referral.LookedUpNameServers.Contains(nameServer)) {
+                    // Its addresses were already tried. Looking it up again would use up the limit.
+                    continue;
+                }
 
                 if (state.NameServerLookupDepth >= MaxNameServerLookupDepth
-                    || referral.NameServerLookups >= MaxNameServersPerReferral) {
+                    || referral.LookedUpNameServers.Count >= MaxNameServersPerReferral) {
                     limited = true;
                     continue;
                 }
@@ -477,7 +485,7 @@ namespace DnsClientX {
                 if (!state.ActiveNameServerLookups.Add(nameServer)) {
                     continue;
                 }
-                referral.NameServerLookups++;
+                referral.LookedUpNameServers.Add(nameServer);
 
                 try {
                     var resolvedAddresses = new List<string>();
@@ -844,7 +852,7 @@ namespace DnsClientX {
             internal string[] NameServers { get; }
             internal DnsResponse Response { get; }
             internal string RespondingZone { get; }
-            internal int NameServerLookups { get; set; }
+            internal HashSet<string> LookedUpNameServers { get; } = new(StringComparer.OrdinalIgnoreCase);
         }
     }
 }

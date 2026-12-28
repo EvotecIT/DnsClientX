@@ -118,6 +118,32 @@ public sealed class ConnectionRecoveryTests {
         Assert.Same(slot, await Task.WhenAny(slot!, Task.Delay(timeout * 4)));
     }
 
+    /// <summary>Once the first connection has answered, the copy on the new one is not sent yet another time.</summary>
+    [Fact]
+    public async Task LosingCopyIsNotSentAgain() {
+        var copySent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closeCopy = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var server = new TcpServer(async (connection, _, stream, token) => {
+            byte[] query = await TcpServer.ReadAsync(stream, token);
+            if (connection > 1) {
+                copySent.TrySetResult(true);
+                await closeCopy.Task;
+                return;
+            }
+            await TcpServer.AnswerAsync(stream, query, token);
+            query = await TcpServer.ReadAsync(stream, token);
+            await copySent.Task;
+            await TcpServer.AnswerAsync(stream, query, token);
+            await TcpServer.ReadAsync(stream, token);
+        });
+        using ClientX client = server.CreateClient(3000);
+        Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("one.example", retryOnTransient: false)).Status);
+        Assert.Equal(DnsResponseCode.NoError, (await client.Resolve("two.example", retryOnTransient: false)).Status);
+        closeCopy.TrySetResult(true);
+        await Task.Delay(500);
+        Assert.Equal(2, server.Connections);
+    }
+
     /// <summary>With one slot per server, a waiting lookup is sent only after both unanswered copies have ended.</summary>
     [Fact]
     public async Task WaitingLookupIsHeldUntilBothCopiesEnd() {

@@ -84,7 +84,8 @@ namespace DnsClientX {
                 byte[] response = await winner.ConfigureAwait(false);
                 if (winner == first) {
                     // Other lookups share the new connection, and canceling the copy there could break it. The copy
-                    // runs until its reply or deadline.
+                    // runs until its reply or deadline, but is not sent again.
+                    secondRoute.Superseded = true;
                     return response;
                 }
                 // The first copy is not canceled either: its connection may work again, or it may already be on the
