@@ -204,16 +204,17 @@ public class ForgedReplyProtectionTests {
         Assert.All(server.Received, query => Assert.NotEqual(Name, QueryName(query)));
     }
 
-    /// <summary>An error without a question is reported, but it does not show that the server stopped using cookies.</summary>
+    /// <summary>An incomplete reply does not show that the server stopped using cookies or keeping the name case.</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)] // Claims to have a question.
-    public async Task ErrorWithoutQuestionDoesNotTurnProtectionsOff(byte questionCount) {
+    [InlineData(0, false)]
+    [InlineData(1, false)] // Claims to have a question.
+    [InlineData(1, true)] // Has the question, but not the answer it claims to have.
+    public async Task IncompleteReplyDoesNotTurnProtectionsOff(byte questionCount, bool hasQuestion) {
         int queries = 0;
         using var server = new Server((query, send) => {
             int number = Interlocked.Increment(ref queries);
             if (number is 2 or 3) {
-                send(new byte[] { query[0], query[1], 0x81, 0x82, 0, questionCount, 0, 0, 0, 0, 0, 0 });
+                send(IncompleteError(query, questionCount, hasQuestion));
                 return;
             }
             if (number == 4) {
@@ -222,13 +223,34 @@ public class ForgedReplyProtectionTests {
             send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
         });
         await AssertGenuine(server);
-        using (ClientX client = server.CreateClient()) {
+        // A long timeout, because a repeated query would shift the numbers.
+        using (ClientX client = server.CreateClient(20000)) {
             Assert.Equal(DnsResponseCode.ServerFailure, (await client.Resolve(Name, DnsRecordType.A, retryOnTransient: false)).Status);
         }
         Assert.Equal(3, server.Received.Count);
         await AssertGenuine(server);
         Assert.Equal(4, server.Received.Count);
         Assert.All(server.Received, query => Assert.NotEqual(Name, QueryName(query)));
+    }
+
+    /// <summary>An incomplete reply to the repeated query does not show that the server drops queries with cookies.</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    public async Task IncompleteReplyToRepeatedQueryDoesNotTurnCookiesOff(byte questionCount, bool hasQuestion) {
+        using var server = new Server((query, send) => {
+            if (!HasOpt(query)) {
+                send(IncompleteError(query, questionCount, hasQuestion));
+            }
+        });
+        for (int lookup = 0; lookup < 3; lookup++) {
+            using ClientX client = server.CreateClient(600);
+            Assert.Equal(DnsResponseCode.ServerFailure, (await client.Resolve(Name, DnsRecordType.A, retryOnTransient: false)).Status);
+        }
+        // Every new query still starts with a cookie. Only its repetition has none.
+        Assert.True(server.Received.Count >= 6);
+        Assert.Equal(server.Received.Select((_, index) => index % 2 == 0), server.Received.Select(HasOpt));
     }
 
     /// <summary>An error reply turns cookies off only when the query without one gets an answer.</summary>
@@ -511,6 +533,12 @@ public class ForgedReplyProtectionTests {
     private static bool HasPadding(byte[] query) => Option(query, 12) != null;
 
     private static bool HasOpt(byte[] query) => query[11] != 0;
+
+    // SERVFAIL. With a question it also claims to have an answer, which is missing.
+    private static byte[] IncompleteError(byte[] query, byte questionCount, bool hasQuestion) {
+        var header = new byte[] { query[0], query[1], 0x81, 0x82, 0, questionCount, 0, (byte)(hasQuestion ? 1 : 0), 0, 0, 0, 0 };
+        return hasQuestion ? header.Concat(WithRequestedCase(query).Take(QuestionEnd(query)).Skip(12)).ToArray() : header;
+    }
 
     private static byte[] Reply(byte[] query, byte address = Genuine, byte[]? cookie = null, int responseCode = 0, int writtenLabels = 0) {
         int end = QuestionEnd(query);

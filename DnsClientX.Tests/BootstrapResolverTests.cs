@@ -66,6 +66,8 @@ public sealed class BootstrapResolverTests : IDisposable {
         var b = await DnsServerResolver.ResolveAsync("endpoint.bootstrap.invalid", configuration, default);
         second.BootstrapAddress = IPAddress.Parse("192.0.2.3");
         var refreshed = await DnsServerResolver.ResolveAsync("endpoint.bootstrap.invalid", configuration, default);
+        // A failed lookup has no address, so its error is reported first.
+        Assert.All(new[] { a, b, refreshed }, result => Assert.Null(result.Error));
         Assert.Equal("192.0.2.1", a.Address!.ToString());
         Assert.Equal("192.0.2.2", b.Address!.ToString());
         Assert.Equal("192.0.2.3", refreshed.Address!.ToString());

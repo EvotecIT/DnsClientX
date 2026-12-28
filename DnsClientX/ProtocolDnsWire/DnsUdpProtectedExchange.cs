@@ -91,16 +91,19 @@ internal static class DnsUdpProtectedExchange {
                 rejectedCookie = cookie;
                 allowCookie = false;
             } else {
+                bool silent = cookie is { Server: null } && replyCookie == null && result.Repeated;
+                // Later lookups leave a protection out only after a complete reply with our question. Any other is
+                // returned, but proves nothing about the server.
+                bool confirms = (silent || caseOptional || cookieOptional || rejectedCookie != null)
+                    && await IsCompleteAsync(plain, reply).ConfigureAwait(false);
                 if (cookie != null && replyCookie != null) {
                     state.LearnCookie(cookie, replyCookie);
-                } else if (cookie is { Server: null } && result.Repeated) {
+                } else if (confirms && silent && cookie != null) {
                     state.CookieGotNoReply(cookie);
                 }
                 bool badCookie = cookie != null && IsBadCookie(reply);
                 if (!badCookie || sawBadCookie) {
-                    // A second reply, to a new ID and port, showed the same. Later lookups leave the protection out.
-                    // That takes a complete reply with our question. Any other is returned, but proves nothing about the server.
-                    bool confirms = !DnsWireResolveUdp.IsTruncated(reply) && DnsWireMessageParser.TryParseQuestion(reply, 0, out _);
+                    // A second reply, to a new ID and port, showed the same.
                     if (confirms && caseOptional && ChangesCase(reply)) {
                         state.StopRandomizingCase();
                     }
@@ -153,6 +156,19 @@ internal static class DnsUdpProtectedExchange {
     // A cookie or EDNS setting from the caller is sent as given.
     internal static bool AllowsAutomaticCookie(EdnsOptions? options) => options == null
         || (options.EnableEdns && options.Cookie is not { Length: > 0 } && !options.Options.Exists(option => option.Code == CookieOption.OptionCode));
+
+    private static async Task<bool> IsCompleteAsync(DnsMessage query, byte[] reply) {
+        // The parser also accepts an error without a question.
+        if (DnsWireResolveUdp.IsTruncated(reply) || !DnsWireMessageParser.TryParseQuestion(reply, 0, out _)) {
+            return false;
+        }
+        try {
+            await DnsWire.DeserializeDnsWireResponse(null, false, reply, query).ConfigureAwait(false);
+            return true;
+        } catch (DnsClientException) {
+            return false;
+        }
+    }
 
     private static byte[]? ReadCookie(byte[] message) =>
         DnsWireMessageParser.TryReadEdnsOption(message, CookieOption.OptionCode, out byte[]? cookie) ? cookie : null;
