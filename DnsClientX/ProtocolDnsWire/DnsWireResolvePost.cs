@@ -54,6 +54,8 @@ namespace DnsClientX {
                     postAsync, debug, query, name, type, endpointConfiguration, deadline.Token).ConfigureAwait(false);
             } catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested) {
                 return DnsWireResolve.CreateTimeoutResponse(name, type, endpointConfiguration, ex);
+            } catch (HttpRequestException ex) {
+                return DnsWireResolve.CreateNetworkFailureResponse(client, name, type, endpointConfiguration, ex);
             }
         }
     }

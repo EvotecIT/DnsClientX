@@ -109,6 +109,30 @@ namespace DnsClientX {
         /// </summary>
         public TimeSpan MaxCacheTtl { get; set; } = TimeSpan.FromHours(1);
 
+        private TimeSpan _maxStaleAge;
+
+        /// <summary>
+        /// Gets or sets how long after it expires a cached answer may be used when no server can be reached (RFC 8767).
+        /// Answers that say a name or type does not exist are never used after they expire.
+        /// The default is zero, which never returns expired answers. Needs the response cache.
+        /// </summary>
+        /// <remarks>
+        /// Such a response has <see cref="DnsResponse.ResponseSource"/> set to <see cref="DnsResponseSource.StaleCache"/>
+        /// and record TTLs of 30 seconds. For the next 30 seconds it is returned without asking the server again.
+        /// An answer validated with DNSSEC is not used after its signatures expire.
+        /// </remarks>
+        public TimeSpan MaxStaleAge {
+            get => _maxStaleAge;
+            set => _maxStaleAge = value >= TimeSpan.Zero ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), "The age of a stale answer cannot be negative.");
+        }
+
+        /// <summary>
+        /// Gets or sets whether a cached answer that is used in the last tenth of its lifetime is looked up again in the
+        /// background, so that names in frequent use stay cached. The default is <c>false</c>. Needs the response cache.
+        /// </summary>
+        public bool RefreshCacheEarly { get; set; }
+
         internal static void ResetResponseCacheForTests() {
             _cache.Clear();
         }

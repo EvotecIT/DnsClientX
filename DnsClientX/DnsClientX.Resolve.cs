@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,6 +56,8 @@ namespace DnsClientX {
             try {
                 _lastAuditEntryContext.Value = null;
                 DnsResponse response;
+                // Expired answers that may be used, one for each server that could not be reached.
+                List<string>? staleKeys = new();
 
                 if (retryOnTransient) {
                     try {
@@ -69,9 +73,11 @@ namespace DnsClientX {
                                 try {
                                     DnsResponse attempt = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
                                     usedHost = attempt.ServerAddress;
+                                    staleKeys = KeepStaleKey(staleKeys, attempt);
                                     return attempt;
                                 } catch (DnsClientException ex) {
                                     usedHost = ex.Response?.ServerAddress;
+                                    staleKeys = KeepStaleKey(staleKeys, ex.Response);
                                     throw;
                                 }
                             },
@@ -85,9 +91,22 @@ namespace DnsClientX {
                         response = ex.Response;
                     }
                 } else {
-                    response = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
+                    try {
+                        response = await ResolveWithSystemSearchDomains(name, type, requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords, cancellationToken, certificatePolicy).ConfigureAwait(false);
+                    } catch (DnsClientException ex) when (ex.Response?.StaleCacheKey != null
+                        && TryUseStale(ex.Response, ex.Response.StaleCacheKey, name, out DnsResponse? stale)) {
+                        response = stale;
+                    }
+                    staleKeys = KeepStaleKey(staleKeys, response);
                 }
 
+                // Looked up only now, because the answer can become too old during the attempts.
+                foreach (string staleKey in staleKeys ?? new()) {
+                    if (TryUseStale(response, staleKey, name, out DnsResponse? expired)) {
+                        response = expired;
+                        break;
+                    }
+                }
                 telemetry?.Complete(response);
                 return response;
             } catch (Exception ex) {
@@ -98,7 +117,74 @@ namespace DnsClientX {
             }
         }
 
-        private async Task<DnsResponse> ResolveInternal(string name, DnsRecordType type, bool requestDnsSec, bool validateDnsSec, bool returnAllTypes, int maxRetries, int retryDelayMs, bool typedRecords, bool parseTypedTxtRecords, CancellationToken cancellationToken, bool dnsSecMaterialQuery = false, Configuration? queryConfigurationOverride = null, bool bypassSingleFlight = false, bool suppressAudit = false, bool? certificatePolicy = null) {
+        /// <summary>Whether no server gave an answer. A refusal, a failed validation or any other reply is one.</summary>
+        private static bool IsUnreachable(DnsResponse response) {
+            if (IsAuthenticationFailure(response.Exception)) {
+                // Someone answered with a wrong certificate. An old answer must not hide that.
+                return false;
+            }
+            if (response.ErrorCode is DnsQueryErrorCode.Timeout or DnsQueryErrorCode.Network) {
+                return true;
+            }
+            // 22: the resolver could not reach an authoritative server. 23: network error (RFC 8914).
+            // 5 to 12 are its reasons for a failed DNSSEC validation, which an old answer must not hide.
+            return response.Status == DnsResponseCode.ServerFailure && !response.DnsSecValidationAttempted
+                && response.ExtendedDnsErrorInfo.Any(error => error.Code is 22 or 23)
+                && !response.ExtendedDnsErrorInfo.Any(error => error.Code is >= 5 and <= 12);
+        }
+
+        private static bool IsAuthenticationFailure(Exception? exception) {
+            for (Exception? current = exception; current != null; current = current.InnerException) {
+                // .NET Framework reports a wrong certificate of an HTTPS server as a WebException.
+                if (current is AuthenticationException or WebException { Status: WebExceptionStatus.TrustFailure or WebExceptionStatus.SecureChannelFailure }) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void OfferStale(DnsResponse response, string cacheKey) {
+            if (MaxStaleAge > TimeSpan.Zero && IsUnreachable(response)) {
+                response.StaleCacheKey = cacheKey;
+            }
+        }
+
+        /// <summary>Collects the expired answers that may be used, or returns null for good once a server has replied.</summary>
+        private static List<string>? KeepStaleKey(List<string>? keys, DnsResponse? attempt) {
+            if (keys == null || attempt?.StaleCacheKey is not string key) {
+                // A later timeout must not hide this reply, which can be a wrong certificate or a refusal.
+                return null;
+            }
+            keys.Add(key);
+            return keys;
+        }
+
+        private bool TryUseStale(DnsResponse response, string? cacheKey, string name, [NotNullWhen(true)] out DnsResponse? stale) {
+            stale = null;
+            if (cacheKey == null || !IsUnreachable(response)
+                || !_cache.TryGetStale(cacheKey, MaxStaleAge, lookupFailed: true, out stale)) {
+                return false;
+            }
+            _cache.MarkUnreachable(cacheKey);
+            PreserveOriginalQuestionName(stale, name);
+            return true;
+        }
+
+        /// <summary>Looks a cached name up again without keeping the caller waiting. A failure leaves the cached answer as it is.</summary>
+        private void RefreshInBackground(string executionKey, Func<CancellationToken, Task<DnsResponse>> query) {
+            // The refresh belongs to no caller, so it does not inherit a trace or audit context.
+            using (ExecutionContext.IsFlowSuppressed() ? default(IDisposable) : ExecutionContext.SuppressFlow()) {
+                _ = Task.Run(async () => {
+                    try {
+                        await DnsQueryFlight<DnsResponse>.JoinAsync(_cacheInflight, executionKey, query, CancellationToken.None).ConfigureAwait(false);
+                    } catch (Exception exception) {
+                        Settings.Logger.WriteDebug($"Refreshing a cached answer failed: {exception.Message}");
+                    }
+                });
+            }
+        }
+
+        private async Task<DnsResponse> ResolveInternal(string name, DnsRecordType type, bool requestDnsSec, bool validateDnsSec, bool returnAllTypes, int maxRetries, int retryDelayMs, bool typedRecords, bool parseTypedTxtRecords, CancellationToken cancellationToken, bool dnsSecMaterialQuery = false, Configuration? queryConfigurationOverride = null, bool bypassSingleFlight = false, bool suppressAudit = false, bool? certificatePolicy = null, bool skipCacheRead = false) {
             cancellationToken.ThrowIfCancellationRequested();
             bool ignoreCertificateErrors = certificatePolicy ?? IgnoreCertificateErrors;
 
@@ -163,30 +249,53 @@ namespace DnsClientX {
                     cacheKey = DnsCacheKeyBuilder.Build(queryConfiguration, name, type, requestDnsSec,
                         validateDnsSec, returnAllTypes, typedRecords, parseTypedTxtRecords, MaxCacheTtl,
                         ignoreCertificateErrors);
-                    if (_cache.TryGet(cacheKey, out var cached)) {
+                    if (!skipCacheRead && _cache.TryGet(cacheKey, RefreshCacheEarly, MaxStaleAge, out var cached, out bool refreshDue)) {
+                        if (refreshDue) {
+                            Configuration refreshConfiguration = queryConfiguration;
+                            refreshConfiguration.WaitForCanceledStreamQueryDrain = true;
+                            RefreshInBackground(FlightKey(cacheKey, refreshConfiguration), token => ResolveInternal(inputName, type,
+                                requestDnsSec, validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords,
+                                parseTypedTxtRecords, token, dnsSecMaterialQuery, refreshConfiguration, bypassSingleFlight: true,
+                                suppressAudit: true, certificatePolicy: ignoreCertificateErrors, skipCacheRead: true));
+                        }
                         cached.ResponseSource = DnsResponseSource.Cache;
                         cached.TransportElapsed = null;
                         FinalizeAuditEntry(auditEntry, cached, stopwatch, servedFromCache: true);
                         return cached;
                     }
+                    if (!skipCacheRead && MaxStaleAge > TimeSpan.Zero
+                        && _cache.TryGetStale(cacheKey, MaxStaleAge, lookupFailed: false, out DnsResponse? recentlyFailed)) {
+                        FinalizeAuditEntry(auditEntry, recentlyFailed, stopwatch, servedFromCache: true);
+                        return recentlyFailed;
+                    }
                 }
 
                 if (cacheKey != null && !bypassSingleFlight) {
                     // Cached answers can be reused across deadlines; live execution cannot.
-                    var executionKey = cacheKey + "timeout:" + queryConfiguration.TimeOut.ToString(CultureInfo.InvariantCulture);
+                    string executionKey = FlightKey(cacheKey, queryConfiguration);
                     queryConfiguration.WaitForCanceledStreamQueryDrain = true;
-                    var (shared, ownsFlight) = await DnsQueryFlight<DnsResponse>.JoinAsync(_cacheInflight, executionKey,
-                        token => ResolveInternal(inputName, type, requestDnsSec,
-                            validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords,
-                            token, dnsSecMaterialQuery, queryConfiguration, bypassSingleFlight: true,
-                            suppressAudit: true, certificatePolicy: ignoreCertificateErrors), cancellationToken).ConfigureAwait(false);
+                    DnsResponse shared;
+                    bool ownsFlight;
+                    try {
+                        (shared, ownsFlight) = await DnsQueryFlight<DnsResponse>.JoinAsync(_cacheInflight, executionKey,
+                            token => ResolveInternal(inputName, type, requestDnsSec,
+                                validateDnsSec, returnAllTypes, maxRetries, retryDelayMs, typedRecords, parseTypedTxtRecords,
+                                token, dnsSecMaterialQuery, queryConfiguration, bypassSingleFlight: true,
+                                suppressAudit: true, certificatePolicy: ignoreCertificateErrors), cancellationToken).ConfigureAwait(false);
+                    } catch (DnsClientException exception) when (exception.Response != null) {
+                        OfferStale(exception.Response, cacheKey);
+                        throw;
+                    }
                     DnsResponse result = shared.Clone();
-                    if (!ownsFlight) result.ResponseSource = DnsResponseSource.CoalescedNetwork;
+                    OfferStale(result, cacheKey);
+                    if (!ownsFlight && result.ResponseSource == DnsResponseSource.Network) {
+                        result.ResponseSource = DnsResponseSource.CoalescedNetwork;
+                    }
                     FinalizeAuditEntry(auditEntry, result, stopwatch,
                         result.Status != DnsResponseCode.NoError || !string.IsNullOrEmpty(result.Error)
                             ? new DnsClientException(result.Error ?? "DNS query failed", result)
                             : null,
-                        servedFromCache: result.ResponseSource == DnsResponseSource.Cache);
+                        servedFromCache: result.ServedFromCache);
                     return result;
                 }
 
@@ -320,7 +429,8 @@ namespace DnsClientX {
                     if (ttl > MaxCacheTtl) ttl = MaxCacheTtl;
 
                     if (ttl > TimeSpan.Zero) {
-                        _cache.Set(cacheKey!, response, ttl, name, type);
+                        _cache.Set(cacheKey!, response, ttl, name, type,
+                            DnsResponseCache.CanOutliveExpiration(response) ? MaxStaleAge : TimeSpan.Zero);
                     }
                 }
 
@@ -352,6 +462,9 @@ namespace DnsClientX {
                 throw;
             }
         }
+
+        private static string FlightKey(string cacheKey, Configuration configuration) =>
+            cacheKey + "timeout:" + configuration.TimeOut.ToString(CultureInfo.InvariantCulture);
 
         internal static void ApplyAnswerProjection(
             DnsResponse response,

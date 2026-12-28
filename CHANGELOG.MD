@@ -45,6 +45,12 @@
 - The first value of a repeated DNS-SD TXT key is used.
 - `DnsWireMessageParser.TryParseEdns` reads messages whose names have more than 50 labels.
 
+### Response cache
+
+- `ClientX.MaxStaleAge` allows an expired answer when no server can be reached. It is off by default, and such a response has `ResponseSource` set to `StaleCache`.
+- `ClientX.RefreshCacheEarly` looks up answers in frequent use again before they expire. It is off by default.
+- DNS over HTTPS with POST returns a failed response when it cannot connect, as GET does, instead of throwing `HttpRequestException`. Both are retried, also on .NET Framework.
+
 ### Security
 
 - UDP lookups send DNS cookies (RFC 7873, RFC 9018), ignore replies with a different client cookie and retry after `BADCOOKIE`. `Configuration.UseDnsCookies` turns them off.

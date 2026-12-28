@@ -102,6 +102,11 @@ namespace DnsClientX {
                 return false;
             }
 
+            // The HTTPS request failed, so no server refused the query even when the status says so.
+            if (response.Exception is HttpRequestException) {
+                return true;
+            }
+
             if (response.Status == DnsResponseCode.ServerFailure) {
                 if (response.Answers != null && response.Answers.Length > 0) {
                     return false;

@@ -6,6 +6,8 @@ namespace DnsClientX {
         /// <summary>The response was cloned from the TTL-bounded response cache.</summary>
         Cache,
         /// <summary>The response joined an identical in-flight query instead of issuing another network request.</summary>
-        CoalescedNetwork
+        CoalescedNetwork,
+        /// <summary>The response is an expired cache entry, used because no server could be reached. See <see cref="ClientX.MaxStaleAge"/>.</summary>
+        StaleCache
     }
 }
