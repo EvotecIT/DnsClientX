@@ -2,7 +2,11 @@
 
 This optional package sends DNS queries using DNSCrypt v2. It verifies resolver certificates against an explicitly trusted Ed25519 provider key and authenticates each encrypted response before returning it to DnsClientX.
 
-`DnsClientX.DnsCrypt` is not published on NuGet and is not included in the core 2.2.0 release. Build this project from the same source revision as the core, then deploy its DLL and runtime dependencies together. Its libsodium dependency is restored by the source build. Obtain the resolver IP address, port, provider name, and provider public key through a trusted source.
+```powershell
+dotnet add package DnsClientX.DnsCrypt
+```
+
+Use the same version as `DnsClientX`. NuGet also installs the native libsodium library. For the CLI and PowerShell examples below, deploy the DLL and its runtime dependencies together. Obtain the resolver IP address, port, provider name, and provider public key through a trusted source.
 
 ```csharp
 using DnsClientX;

@@ -2,7 +2,10 @@
   "$schema": "https://raw.githubusercontent.com/EvotecIT/PSPublishModule/main/Schemas/project.build.schema.json",
   "RootPath": "..",
   "ExpectedVersionMap": {
-    "DnsClientX": "2.3.X"
+    "DnsClientX": "2.4.X",
+    "DnsClientX.DnsCrypt": "2.4.X",
+    "DnsClientX.DnsSec.EdDsa": "2.4.X",
+    "DnsClientX.Odoh": "2.4.X"
   },
   "ExpectedVersionMapAsInclude": true,
   "ExpectedVersionMapUseWildcards": false,
