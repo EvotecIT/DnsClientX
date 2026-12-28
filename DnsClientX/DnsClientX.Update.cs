@@ -35,7 +35,7 @@ namespace DnsClientX {
             Configuration queryConfiguration = EndpointConfiguration.CreateQuerySnapshot();
             DnsResponse response;
             if (queryConfiguration.RequestFormat == DnsRequestFormat.DnsOverHttpsJSONPOST) {
-                if (queryConfiguration.TsigKey != null) throw new NotSupportedException("TSIG authenticates DNS wire UPDATE messages and cannot be applied to the provider-specific JSON update API.");
+                if (queryConfiguration.TsigKey != null || queryConfiguration.GssTsig != null) throw new NotSupportedException("TSIG authenticates DNS wire UPDATE messages and cannot be applied to the provider-specific JSON update API.");
                 DnsResponse? bootstrapFailure = await PrepareHttpBootstrapAsync(queryConfiguration, name, type, cancellationToken).ConfigureAwait(false);
                 if (bootstrapFailure != null) response = bootstrapFailure;
                 else {
@@ -72,7 +72,7 @@ namespace DnsClientX {
             Configuration queryConfiguration = EndpointConfiguration.CreateQuerySnapshot();
             DnsResponse response;
             if (queryConfiguration.RequestFormat == DnsRequestFormat.DnsOverHttpsJSONPOST) {
-                if (queryConfiguration.TsigKey != null) throw new NotSupportedException("TSIG authenticates DNS wire UPDATE messages and cannot be applied to the provider-specific JSON update API.");
+                if (queryConfiguration.TsigKey != null || queryConfiguration.GssTsig != null) throw new NotSupportedException("TSIG authenticates DNS wire UPDATE messages and cannot be applied to the provider-specific JSON update API.");
                 DnsResponse? bootstrapFailure = await PrepareHttpBootstrapAsync(queryConfiguration, name, type, cancellationToken).ConfigureAwait(false);
                 if (bootstrapFailure != null) response = bootstrapFailure;
                 else {

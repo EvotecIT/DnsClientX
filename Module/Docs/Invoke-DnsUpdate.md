@@ -15,12 +15,12 @@ Use WhatIf to preview an update without contacting the server, or Confirm to app
 ## SYNTAX
 ### Record (Default)
 ```powershell
-Invoke-DnsUpdate [-Zone] <string> [-Server] <string> [-Name] <string> [-Type] <DnsRecordType> [[-Data] <string>] [-Port <int>] [-Ttl <int>] [-TsigKey <TsigKey>] [-Delete] [-DeleteValue] [-WhatIf] [-Confirm] [<CommonParameters>]
+Invoke-DnsUpdate [-Zone] <string> [-Server] <string> [-Name] <string> [-Type] <DnsRecordType> [[-Data] <string>] [-Port <int>] [-Ttl <int>] [-TsigKey <TsigKey>] [-Kerberos] [-KerberosServerName <string>] [-Credential <pscredential>] [-Delete] [-DeleteValue] [-WhatIf] [-Confirm] [<CommonParameters>]
 ```
 
 ### Batch
 ```powershell
-Invoke-DnsUpdate [-Server] <string> -Batch <DnsUpdateBatch> [-Port <int>] [-TsigKey <TsigKey>] [-WhatIf] [-Confirm] [<CommonParameters>]
+Invoke-DnsUpdate [-Server] <string> -Batch <DnsUpdateBatch> [-Port <int>] [-TsigKey <TsigKey>] [-Kerberos] [-KerberosServerName <string>] [-Credential <pscredential>] [-WhatIf] [-Confirm] [<CommonParameters>]
 ```
 
 ## DESCRIPTION
@@ -53,6 +53,13 @@ Invoke-DnsUpdate -Zone example.com -Server 127.0.0.1 -Name www.example.com -Type
 
 Delete one value while preserving the rest of the RRset
 
+### EXAMPLE 4
+```powershell
+Invoke-DnsUpdate -Zone example.com -Server dc01.example.com -Name www.example.com -Type A -Data 192.0.2.10 -Kerberos
+```
+
+Update a zone of Active Directory that only allows secure updates
+
 ## PARAMETERS
 
 ### -Batch
@@ -68,6 +75,22 @@ Required: True
 Position: named
 Default value: None
 Accept pipeline input: True (ByValue)
+Accept wildcard characters: False
+```
+
+### -Credential
+Account for Kerberos. By default the current account is used.
+
+```yaml
+Type: PSCredential
+Parameter Sets: Record, Batch
+Aliases: None
+Possible values:
+
+Required: False
+Position: named
+Default value: None
+Accept pipeline input: False
 Accept wildcard characters: False
 ```
 
@@ -109,6 +132,38 @@ If specified, only the exact value supplied through Data is removed.
 ```yaml
 Type: SwitchParameter
 Parameter Sets: Record
+Aliases: None
+Possible values:
+
+Required: False
+Position: named
+Default value: None
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
+### -Kerberos
+Signs the update with a Kerberos login (GSS-TSIG), as secure updates of Active Directory need. Server must be the host name of the DNS server, unless KerberosServerName is used.
+
+```yaml
+Type: SwitchParameter
+Parameter Sets: Record, Batch
+Aliases: None
+Possible values:
+
+Required: False
+Position: named
+Default value: None
+Accept pipeline input: False
+Accept wildcard characters: False
+```
+
+### -KerberosServerName
+Host name of the DNS server for Kerberos, when Server is an address or another name for it.
+
+```yaml
+Type: String
+Parameter Sets: Record, Batch
 Aliases: None
 Possible values:
 

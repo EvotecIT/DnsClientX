@@ -44,5 +44,10 @@ namespace DnsClientX {
         /// Gets or sets the TSIG key used to authenticate RFC 2136 updates and RFC 8945 zone transfers.
         /// </summary>
         public TsigKey? TsigKey { get; init; }
+
+        /// <summary>
+        /// Gets or sets the Kerberos login that signs RFC 2136 updates.
+        /// </summary>
+        public GssTsigOptions? GssTsig { get; init; }
     }
 }
