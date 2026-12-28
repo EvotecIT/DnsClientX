@@ -74,6 +74,13 @@ internal sealed class DnsUdpServerState {
         }
     }
 
+    /// <summary>Drops a server cookie that got no reply, unless a newer one has arrived since.</summary>
+    internal void ForgetServerCookie(DnsUdpCookie sent) {
+        lock (_gate) {
+            if (ReferenceEquals(sent.Server, _serverCookie)) _serverCookie = null;
+        }
+    }
+
     /// <summary>Counts a query with a cookie that got no reply until it was repeated without one.</summary>
     internal void CookieGotNoReply() {
         lock (_gate) {

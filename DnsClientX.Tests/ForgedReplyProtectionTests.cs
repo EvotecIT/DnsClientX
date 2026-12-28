@@ -73,6 +73,20 @@ public class ForgedReplyProtectionTests {
         Assert.Equal(4, server.Received.Count);
     }
 
+    /// <summary>When a server that used cookies goes silent, the retry starts over and finds out that they are dropped.</summary>
+    [Fact]
+    public async Task ServerThatStartsDroppingCookiesStillAnswers() {
+        int lookups = 0;
+        using var server = new Server((query, send) => {
+            if (Interlocked.Increment(ref lookups) == 1) send(Reply(query, cookie: ClientPart(query).Concat(ServerCookie).ToArray()));
+            else if (!HasOpt(query)) send(Reply(query));
+        });
+        await AssertGenuine(server);
+        using ClientX client = server.CreateClient(600);
+        AssertGenuine(await client.Resolve(Name, DnsRecordType.A, retryDelayMs: 1));
+        Assert.Equal(new int?[] { 8, 24, 8, null }, server.Received.Select(query => Cookie(query)?.Length));
+    }
+
     /// <summary>BADCOOKIE is answered with the cookie that came with it.</summary>
     [Fact]
     public async Task BadCookieIsRetriedWithTheNewCookie() {

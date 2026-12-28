@@ -53,7 +53,15 @@ internal static class DnsUdpProtectedExchange {
             }
             if (debug) Settings.Logger.WriteDebug($"Sending query: {BitConverter.ToString(sent)}");
 
-            DnsUdpExchangeResult result = await DnsWireResolveUdp.ExchangeAsync(client, sent, repeated, timeout, Judge, cancellationToken).ConfigureAwait(false);
+            DnsUdpExchangeResult result;
+            try {
+                result = await DnsWireResolveUdp.ExchangeAsync(client, sent, repeated, timeout, Judge, cancellationToken).ConfigureAwait(false);
+            } catch (TimeoutException) when (cookie is { Server: not null }) {
+                // The way to the server may drop cookies now. Repeating this query without one would give up the
+                // protection after every lost packet, so the next query starts over as the first one to this server.
+                state.ForgetServerCookie(cookie);
+                throw;
+            }
             byte[] reply = result.Message;
             byte[]? replyCookie = cookie == null ? null : ReadCookie(reply);
 
