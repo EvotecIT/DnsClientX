@@ -442,7 +442,8 @@ namespace DnsClientX.Tests {
         /// <summary>Concurrent retries replace a failed connection once without disposing the fresh replacement.</summary>
         [Fact]
         public async Task ConcurrentRetryKeepsFreshReplacementConnection() {
-            const int QueryCount = 12;
+            // Few enough to share one connection.
+            const int QueryCount = 8;
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;

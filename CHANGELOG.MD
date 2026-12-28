@@ -3,13 +3,14 @@
 ### Supported versions
 
 - .NET 8 and PowerShell 7.4 are no longer supported. The packages target .NET 10, .NET Framework 4.7.2 and .NET Standard 2.0, and the module needs Windows PowerShell 5.1 or PowerShell 7.6 or later.
-- NuGet gives .NET 8 and .NET 9 applications the .NET Standard 2.0 build, which lacks DNS over HTTP/3, QUIC and gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, zone transfers over TLS and built-in ECDSA DNSSEC validation, and sends DNS over HTTPS as HTTP/1.1. A zone signed only with ECDSA is then `Indeterminate`. Move them to .NET 10, or stay on 2.3.4.
+- NuGet gives .NET 8 and .NET 9 applications the .NET Standard 2.0 build, which lacks DNS over HTTP/3, QUIC and gRPC, custom TLS trust anchors, HTTP bootstrap resolvers and connection addresses, and zone transfers over TLS, and sends DNS over HTTPS as HTTP/1.1. Move them to .NET 10, or stay on 2.3.4.
 - The downloadable command-line tool needs the .NET 10 runtime.
 - TSIG keys, DNSSEC keys and other base64 values that .NET 10 accepts are also accepted on .NET 11, which rejects unused bits in the last character.
 
 ### Lookups
 
 - A lost UDP packet no longer fails a lookup. The query is sent once more halfway through a timeout of one second or longer, and a late first reply still counts.
+- On Windows, a UDP lookup no longer fails with "lacked sufficient buffer space" when the system cannot pick a random port at once.
 - Stray, duplicate and late UDP replies are ignored instead of failing the query.
 - A DNS over HTTPS connection that died without closing, for example after sleep or a network change, is replaced after one timed-out attempt. Before, every later lookup on that client timed out.
 - When a reused TCP or TLS connection stays silent for half the timeout, the query is also sent on a new connection, so the lookup succeeds without a retry.
@@ -21,8 +22,14 @@
 - A server that answers with only a header and an error, such as `Refused` or `FormatError`, is reported with that code. Before, it was reported as `ServerFailure`.
 - A LOC record with an unknown version or invalid precision no longer discards the whole reply. Its data is returned in the generic `\#` form.
 - An alias from a signed wildcard to a missing record in an unsigned zone is `Insecure` instead of `Bogus`.
+- Zones signed with ECDSA are validated in Windows PowerShell 5.1, on .NET Framework and in the .NET Standard build without the optional signature package. Before, they were `Indeterminate`.
 - JSON queries send the checking-disabled flag and the client subnet.
 - The new `Hedged` strategy asks a second server only when the first has not answered within `HedgeDelay` (200 ms by default) or fails. A slow or dead server then costs little time, without sending every query to every server.
+
+### Performance
+
+- Parallel TCP and TLS lookups are several times faster. Queries no longer wait for each other on a connection, and up to four connections are opened to a busy server.
+- A TCP lookup allocates about half as much memory, and names are read and written with less work on every transport.
 
 ### Requests with several names
 

@@ -12,7 +12,22 @@ namespace DnsClientX {
         /// Opens a socket for one UDP query. Each query needs its own unpredictable source port, because a forged
         /// reply has to guess the port as well as the transaction ID (RFC 5452).
         /// </summary>
-        internal static UdpClient CreateUdpClient(AddressFamily family, IPEndPoint? localEndPoint = null) {
+        internal static UdpClient CreateUdpClient(AddressFamily family, IPEndPoint? localEndPoint = null,
+            Action<Socket, IPEndPoint?, AddressFamily>? bind = null) {
+            for (int attempt = 1; ; attempt++) {
+                try {
+                    return OpenUdpClient(family, localEndPoint, bind ?? Bind);
+                } catch (SocketException exception) when (attempt < MaximumBindAttempts
+                    && exception.SocketErrorCode == SocketError.NoBufferSpaceAvailable) {
+                    // Windows now and then fails to pick a random port. A new socket gets another one.
+                }
+            }
+        }
+
+        private const int MaximumBindAttempts = 4;
+
+        private static UdpClient OpenUdpClient(AddressFamily family, IPEndPoint? localEndPoint,
+            Action<Socket, IPEndPoint?, AddressFamily> bind) {
             var client = new UdpClient(family);
             try {
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
@@ -23,7 +38,7 @@ namespace DnsClientX {
                         // A Windows version without the option still gives every query its own port.
                     }
                 }
-                Bind(client.Client, localEndPoint, family);
+                bind(client.Client, localEndPoint, family);
                 return client;
             } catch {
                 client.Dispose();

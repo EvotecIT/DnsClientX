@@ -15,6 +15,8 @@ namespace DnsClientX {
     /// Owns persistent RFC 7766 TCP and DoT connections for one <see cref="ClientX"/> instance.
     /// </summary>
     internal sealed class DnsStreamConnectionPool : IDisposable, IAsyncDisposable {
+        private const int MaximumSharedConnections = 4;
+        private const int QueriesBeforeNextConnection = 8;
         private readonly ConcurrentDictionary<PoolKey, DnsStreamConnection> _connections = new();
         // Connections that take no new queries: silent ones that may still answer, and ones opened for a single query.
         private readonly ConcurrentDictionary<DnsStreamConnection, byte> _detached = new();
@@ -56,6 +58,8 @@ namespace DnsClientX {
             }
             if (timeoutMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutMilliseconds));
 
+            // A repeated query keeps its slot, so it never moves to another connection that died at the same time.
+            key = ChooseSlot(key);
             var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(timeoutMilliseconds);
             var route = new QueryRoute();
@@ -70,10 +74,10 @@ namespace DnsClientX {
                 Task silence = Task.Delay(Math.Max(1, timeoutMilliseconds / 2), deadline.Token);
                 if (await Task.WhenAny(first, silence).ConfigureAwait(false) == first
                     || deadline.IsCancellationRequested
-                    || !TryDetachSilentConnection(key, route, out DnsStreamConnection? silent)) {
+                    || !TryDetachSilentConnection(route, out DnsStreamConnection? silent)) {
                     return await first.ConfigureAwait(false);
                 }
-                second = SendAsync(key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
+                second = SendAsync(silent!.Key, query, timeoutMilliseconds, cancellationToken, deadline.Token,
                     waitForCanceledQueryDrain, secondRoute);
                 ObserveFault(first);
                 ObserveFault(second);
@@ -91,7 +95,7 @@ namespace DnsClientX {
                 // The first copy is not canceled either: its connection may work again, or it may already be on the
                 // shared one. It only stops trying again.
                 route.Superseded = true;
-                if (!silent!.HasReceivedSince(route.Started)) {
+                if (!silent.HasReceivedSince(route.Started)) {
                     // The new connection answered and the old one is still silent. Its other queries move over too.
                     silent.Retire(new DnsStreamConnectionException("The DNS stream connection stopped answering."));
                 }
@@ -110,9 +114,33 @@ namespace DnsClientX {
                 if (!released.IsCompleted) {
                     TrackAbandonedQuery(released);
                 }
-                _ = released.ContinueWith(_ => deadline.Dispose(), CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                _ = released.ContinueWith(_ => {
+                    // Stops the timer that waits for a silent connection.
+                    deadline.Cancel();
+                    deadline.Dispose();
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
+        }
+
+        /// <summary>
+        /// Picks one of a few shared connections to the server. Many servers answer the queries on a connection one
+        /// after another, so another one is opened once the earlier ones are busy.
+        /// </summary>
+        private PoolKey ChooseSlot(PoolKey key) {
+            // A fixed local port allows only one connection, and a low limit asks for little parallel work.
+            if (key.LocalPort != 0 || key.MaxInFlight <= QueriesBeforeNextConnection) return key;
+            PoolKey best = key;
+            int fewest = int.MaxValue;
+            for (int slot = 0; slot < MaximumSharedConnections; slot++) {
+                PoolKey candidate = key.WithSlot(slot);
+                int inFlight = _connections.TryGetValue(candidate, out DnsStreamConnection? connection) ? connection.InFlight : 0;
+                if (inFlight < QueriesBeforeNextConnection) return candidate;
+                if (inFlight < fewest) {
+                    fewest = inFlight;
+                    best = candidate;
+                }
+            }
+            return best;
         }
 
         /// <summary>Sends one query, and sends it again when its connection closes before the reply arrives.</summary>
@@ -153,6 +181,11 @@ namespace DnsClientX {
                         || !IsRetryableConnectionFailure(exception)) {
                         throw;
                     }
+                    if (key.Slot != 0 && !connection.WasConnected) {
+                        // The server may limit connections per client. The first one can still take the query.
+                        key = key.WithSlot(0);
+                        continue;
+                    }
                     // Some servers close after one reply and drop every other query on the connection. Sharing the
                     // next connection would lose queries again. A fixed local port allows only one connection.
                     useDedicated = key.LocalPort == 0
@@ -175,15 +208,15 @@ namespace DnsClientX {
             }
         }
 
-        private bool TryDetachSilentConnection(PoolKey key, QueryRoute route, out DnsStreamConnection? connection) {
+        private bool TryDetachSilentConnection(QueryRoute route, out DnsStreamConnection? connection) {
             connection = route.Connection;
             // A fixed local port allows only one connection.
-            if (key.LocalPort != 0 || connection == null || !connection.WasConnectedBefore(route.Started)
+            if (connection == null || connection.Key.LocalPort != 0 || !connection.WasConnectedBefore(route.Started)
                 || connection.HasReceivedSince(route.Started)) {
                 return false;
             }
             // Queries already sent on it can still be answered. Another query may have detached it first.
-            if (TryRemoveConnection(key, connection)) {
+            if (TryRemoveConnection(connection.Key, connection)) {
                 Detach(connection);
                 connection.CloseWhenIdle();
             }
@@ -293,7 +326,18 @@ namespace DnsClientX {
                 MaxInFlight = maxInFlight > 0 ? maxInFlight : throw new ArgumentOutOfRangeException(nameof(maxInFlight));
                 TrustConfiguration = tlsConfiguration;
                 TrustPolicyKey = tlsConfiguration?.TlsTrustPolicyKey ?? string.Empty;
+                Slot = 0;
             }
+
+            private PoolKey(in PoolKey key, int slot) {
+                this = key;
+                Slot = slot;
+            }
+
+            internal PoolKey WithSlot(int slot) => new(this, slot);
+
+            /// <summary>Which of the shared connections to the same server this is.</summary>
+            internal int Slot { get; }
 
             internal IPAddress Address { get; }
             internal int Port { get; }
@@ -309,7 +353,7 @@ namespace DnsClientX {
             internal IPEndPoint? LocalEndPoint => LocalAddress == null ? null : new IPEndPoint(LocalAddress, LocalPort);
 
             public bool Equals(PoolKey other) =>
-                Address.Equals(other.Address) && Port == other.Port &&
+                Slot == other.Slot && Address.Equals(other.Address) && Port == other.Port &&
                 Equals(LocalAddress, other.LocalAddress) && LocalPort == other.LocalPort &&
                 UseTls == other.UseTls &&
                 string.Equals(TlsServerName, other.TlsServerName, StringComparison.OrdinalIgnoreCase) &&
@@ -322,6 +366,7 @@ namespace DnsClientX {
                 unchecked {
                     int hash = Address.GetHashCode();
                     hash = (hash * 397) ^ Port;
+                    hash = (hash * 397) ^ Slot;
                     hash = (hash * 397) ^ (LocalAddress?.GetHashCode() ?? 0);
                     hash = (hash * 397) ^ LocalPort;
                     hash = (hash * 397) ^ UseTls.GetHashCode();
@@ -337,6 +382,7 @@ namespace DnsClientX {
 
         private sealed class DnsStreamConnection : IDisposable {
             private const int CanceledQueryDrainMilliseconds = 250;
+            private const int ReadBufferSize = 4096;
             private readonly PoolKey _key;
             private readonly ConcurrentDictionary<ushort, PendingQuery> _pending = new();
             private readonly object _reservationGate = new();
@@ -369,6 +415,10 @@ namespace DnsClientX {
 
             /// <summary>Completes when the connection has failed or was closed.</summary>
             internal Task Closed => _closed.Task;
+
+            internal PoolKey Key => _key;
+
+            internal int InFlight => _key.MaxInFlight - _capacity.CurrentCount;
 
             internal bool WasConnected => Volatile.Read(ref _connectedAt) != 0;
 
@@ -515,6 +565,8 @@ namespace DnsClientX {
                     TcpClient client = DnsWireResolveTcp.TcpClientFactory(_key.Address.AddressFamily);
                     Stream? stream = null;
                     try {
+                        // Otherwise a query waits until the server acknowledged the one before it.
+                        client.NoDelay = true;
                         SocketBinding.Bind(client.Client, _key.LocalEndPoint, _key.Address.AddressFamily);
                         if (_connectOverride == null) {
                             await ConnectAsync(client, _key.Address, _key.Port, timeoutMilliseconds,
@@ -588,16 +640,40 @@ namespace DnsClientX {
 
             private async Task ReadLoopAsync(Stream stream, CancellationToken cancellationToken) {
                 try {
-                    var length = new byte[2];
+                    // One read can bring several replies.
+                    var buffer = new byte[ReadBufferSize];
+                    int start = 0;
+                    int end = 0;
                     while (!cancellationToken.IsCancellationRequested) {
-                        await DnsWire.ReadExactAsync(stream, length, 0, 2, cancellationToken).ConfigureAwait(false);
-                        int messageLength = (length[0] << 8) | length[1];
-                        if (messageLength < 2) {
-                            throw new DnsStreamConnectionException("A DNS stream response is shorter than its transaction ID.");
+                        int required = 2;
+                        if (end - start >= 2) {
+                            int messageLength = (buffer[start] << 8) | buffer[start + 1];
+                            if (messageLength < 2) {
+                                throw new DnsStreamConnectionException("A DNS stream response is shorter than its transaction ID.");
+                            }
+                            required += messageLength;
                         }
-                        var response = new byte[messageLength];
-                        await DnsWire.ReadExactAsync(stream, response, 0, response.Length, cancellationToken)
-                            .ConfigureAwait(false);
+                        if (required == 2 || end - start < required) {
+                            if (buffer.Length - start < required) {
+                                byte[] target = buffer.Length < required ? new byte[required] : buffer;
+                                Buffer.BlockCopy(buffer, start, target, 0, end - start);
+                                buffer = target;
+                                end -= start;
+                                start = 0;
+                            }
+                            int read = await stream.ReadAsync(buffer, end, buffer.Length - end, cancellationToken)
+                                .ConfigureAwait(false);
+                            if (read == 0) throw new EndOfStreamException("Stream ended before the declared DNS message length.");
+                            end += read;
+                            continue;
+                        }
+                        var response = new byte[required - 2];
+                        Buffer.BlockCopy(buffer, start + 2, response, 0, response.Length);
+                        start += required;
+                        if (start == end) {
+                            start = 0;
+                            end = 0;
+                        }
                         Volatile.Write(ref _lastReceivedAt, Stopwatch.GetTimestamp());
                         ushort transactionId = (ushort)((response[0] << 8) | response[1]);
                         if (_pending.TryRemove(transactionId, out PendingQuery? pending)) {
@@ -723,6 +799,10 @@ namespace DnsClientX {
 
             private static async Task WaitWithTimeoutAsync(Task task, int timeoutMilliseconds,
                 CancellationToken cancellationToken, string operationName) {
+                if (task.IsCompleted) {
+                    await task.ConfigureAwait(false);
+                    return;
+                }
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 deadline.CancelAfter(timeoutMilliseconds);
                 Task completed = await Task.WhenAny(task, Task.Delay(Timeout.Infinite, deadline.Token))
