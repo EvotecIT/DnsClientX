@@ -20,6 +20,7 @@ namespace DnsClientX {
         private readonly bool _useCurrentTime;
         private DateTimeOffset ValidationTime => _useCurrentTime ? DateTimeOffset.UtcNow : _now;
         private readonly Dictionary<string, Task<ZoneKeysResult>> _zoneCache = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, DnsResponse> _dsResponses = new(StringComparer.Ordinal);
         private readonly Rfc5011Store? _trustAnchorStore;
         private readonly IDnsSecSignatureVerifier? _signatureVerifier;
         private readonly IReadOnlyList<DnsSecZoneTrustAnchor> _zoneTrustAnchors;
@@ -328,7 +329,7 @@ namespace DnsClientX {
                     : "The root DNSKEY RRset was signed by an active RFC 5011 trust-anchor key.");
             }
 
-            DnsResponse dsResponse = await _lookup(zone, DnsRecordType.DS, cancellationToken).ConfigureAwait(false);
+            DnsResponse dsResponse = await LookupDsAsync(zone, cancellationToken).ConfigureAwait(false);
             if (dsResponse.Status != DnsResponseCode.NoError) {
                 return dsResponse.Status == DnsResponseCode.NXDomain
                     ? ZoneKeysResult.Bogus($"The DS response for {zone} claims that the zone does not exist.")
@@ -595,24 +596,46 @@ namespace DnsClientX {
         internal static bool IsNameWithinZone(string name, string zone) =>
             DnsWireNameCodec.IsSubdomainOrEqual(name, zone);
 
+        /// <summary>
+        /// Looks for a proven unsigned delegation at or above the name, from the trust anchor downwards (RFC 4035 section 5.2).
+        /// Nothing below such a delegation is asked, because the servers of an unsigned zone may never answer a DS query.
+        /// A failed lookup proves nothing, so it never makes the name unsigned.
+        /// </summary>
         private async Task<DnsSecValidationResult> FindUnsignedDelegationAsync(string name, DnsRecordType type, CancellationToken cancellationToken) {
-            string current = DnsWireNameCodec.Canonical(name);
+            string canonicalName = DnsWireNameCodec.Canonical(name);
             string? boundary = ZoneTrustBoundary(name, type);
-            while (current != ".") {
-                if (current == boundary) return DnsSecValidationResult.Bogus($"The configured trust-anchor zone {boundary} has no authenticated answer or unsigned child delegation proof.");
-                DnsResponse response = await _lookup(current, DnsRecordType.DS, cancellationToken).ConfigureAwait(false);
+            var path = new Stack<string>();
+            for (string item = canonicalName; item != "." && item != boundary; item = DnsWireNameCodec.ParentName(item)) {
+                path.Push(item);
+            }
+            foreach (string current in path) {
+                DnsResponse response = await LookupDsAsync(current, cancellationToken).ConfigureAwait(false);
                 if (!(response.WireAnswers ?? Array.Empty<DnsWireResourceRecord>()).Any(record => record.Type == DnsRecordType.DS)) {
                     ZoneKeysResult result = await ValidateUnsignedDelegationAsync(current, response, cancellationToken).ConfigureAwait(false);
                     if (result.Status == DnsSecValidationStatus.Insecure) return new DnsSecValidationResult(result.Status, result.Message, result.OverIterationLimit);
                     if (result.Status == DnsSecValidationStatus.Bogus) return DnsSecValidationResult.Bogus(result.Message);
-                } else if (type != DnsRecordType.DS || current != DnsWireNameCodec.Canonical(name)) {
+                } else if (type != DnsRecordType.DS || current != canonicalName) {
                     // Nobody here can check a zone with only unknown algorithms, signed answer or not. Its DS records belong to the parent.
                     ZoneKeysResult keys = await GetZoneKeysAsync(current, cancellationToken).ConfigureAwait(false);
-                    if (keys.Status == DnsSecValidationStatus.Insecure) return new DnsSecValidationResult(keys.Status, keys.Message, keys.OverIterationLimit);
+                    // Every proof further down depends on these keys.
+                    if (keys.Status != DnsSecValidationStatus.Secure) return new DnsSecValidationResult(keys.Status, keys.Message, keys.OverIterationLimit);
                 }
-                current = DnsWireNameCodec.ParentName(current);
             }
-            return DnsSecValidationResult.Indeterminate("The answer was unsigned and no secure unsigned delegation proof was found.");
+            return boundary != null
+                ? DnsSecValidationResult.Bogus($"The configured trust-anchor zone {boundary} has no authenticated answer or unsigned child delegation proof.")
+                : DnsSecValidationResult.Indeterminate("The answer was unsigned and no secure unsigned delegation proof was found.");
+        }
+
+        /// <summary>The walk and the key check of a zone need the same DS answer. A failed lookup is not kept.</summary>
+        private async Task<DnsResponse> LookupDsAsync(string zone, CancellationToken cancellationToken) {
+            if (_dsResponses.TryGetValue(zone, out DnsResponse? known)) {
+                return known;
+            }
+            DnsResponse response = await _lookup(zone, DnsRecordType.DS, cancellationToken).ConfigureAwait(false);
+            if (response.Status == DnsResponseCode.NoError) {
+                _dsResponses[zone] = response;
+            }
+            return response;
         }
 
         private DnsSecValidationResult VerifyRrset(DnsResponse response, RrsetKey rrset,

@@ -63,6 +63,13 @@ namespace DnsClientX.Tests {
                 response.Status = dsStatus;
                 return response;
             }
+            if (type == DnsRecordType.DS && DnsWireNameCodec.Canonical(name) == "com.") {
+                // com is not a zone of its own here: the root signs the DS records of example.com.
+                return new DnsResponse {
+                    Status = DnsResponseCode.NoError, WireMessage = Array.Empty<byte>(),
+                    WireAnswers = Array.Empty<DnsWireResourceRecord>(), WireAuthorities = Array.Empty<DnsWireResourceRecord>()
+                };
+            }
             throw new InvalidOperationException($"Unexpected fixture lookup: {name} {type}");
         }
 
