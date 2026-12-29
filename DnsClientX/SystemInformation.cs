@@ -291,7 +291,18 @@ namespace DnsClientX {
             }
 
             byte[] bytes = address.GetAddressBytes();
-            return address.AddressFamily != AddressFamily.InterNetworkV6 || bytes[0] != 0xff;
+            return address.AddressFamily != AddressFamily.InterNetworkV6
+                || (bytes[0] != 0xff && !IsWindowsDnsPlaceholder(bytes));
+        }
+
+        private static bool IsWindowsDnsPlaceholder(byte[] bytes) {
+            // Windows lists fec0:0:0:ffff::1 to ::3 on adapters without a configured IPv6 resolver, such as
+            // the WSL and Hyper-V ones. Nothing answers there, and those adapters can sort before the real one.
+            return bytes[0] == 0xfe && bytes[1] == 0xc0
+                && bytes[6] == 0xff && bytes[7] == 0xff
+                && bytes[15] >= 1 && bytes[15] <= 3
+                && bytes.Skip(2).Take(4).All(value => value == 0)
+                && bytes.Skip(8).Take(7).All(value => value == 0);
         }
 
         internal static string FormatDnsAddress(IPAddress address) {
