@@ -60,7 +60,7 @@ public class DnsCryptNativeAssetsTests {
         string[] paths = DnsCryptSodium.FrameworkNativeLibraryPaths(AppDomain.CurrentDomain.BaseDirectory,
             assembly.CodeBase, assembly.Location, RuntimeInformation.ProcessArchitecture).ToArray();
         Assert.Contains(paths, File.Exists);
-        Assert.Equal("1.0.22", DnsCryptClient.NativeLibraryVersion);
+        Assert.Equal("1.0.23", DnsCryptClient.NativeLibraryVersion);
     }
 #endif
 }

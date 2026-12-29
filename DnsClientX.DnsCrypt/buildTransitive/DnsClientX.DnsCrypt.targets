@@ -1,7 +1,7 @@
 <Project>
   <!-- .NET Framework does not resolve NuGet runtime assets through a .deps.json file. -->
   <PropertyGroup>
-    <DnsClientXSodiumVersion>1.0.22</DnsClientXSodiumVersion>
+    <DnsClientXSodiumVersion>1.0.23</DnsClientXSodiumVersion>
     <_DnsClientXSodiumPackagesConfig Condition="Exists('$(MSBuildProjectDirectory)/packages.config')">$(MSBuildProjectDirectory)/packages.config</_DnsClientXSodiumPackagesConfig>
     <_DnsClientXSodiumLegacyPackageRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))</_DnsClientXSodiumLegacyPackageRoot>
     <DnsClientXSodiumPackagePath Condition="'$(DnsClientXSodiumPackagePath)' == '' And '$(Pkglibsodium)' != ''">$(Pkglibsodium)</DnsClientXSodiumPackagePath>
