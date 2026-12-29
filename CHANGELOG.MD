@@ -1,3 +1,14 @@
+## 2.4.2 - 2026-12-29
+
+### DNSSEC
+
+- Lookups below an unsigned zone, such as the mail hosts of Microsoft 365 domains, no longer time out during DNSSEC validation. Validation stops at the first delegation that is proven to be unsigned, so servers below it are not asked for a DS record they may never answer. A failed or unanswered query still proves nothing.
+- An unsigned answer below a zone with broken keys is always `Bogus`; before, it could be `Indeterminate`. Below a configured zone trust anchor, a child zone whose keys cannot be loaded is `Indeterminate` instead of `Bogus`.
+
+### Packages
+
+- `DnsClientX.DnsCrypt` uses libsodium 1.0.23.
+
 ## 2.4.1 - 2026-12-29
 
 ### Lookups
