@@ -1,3 +1,9 @@
+## Unreleased
+
+### Lookups
+
+- Lookups through the system resolver no longer time out on Windows computers with WSL, Hyper-V or another adapter without its own DNS server. Windows lists the placeholder addresses `fec0:0:0:ffff::1` to `::3` there, and they could be asked before the real server.
+
 ## 2.4.0 - 2026-12-28
 
 ### Packages

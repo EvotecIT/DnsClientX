@@ -24,6 +24,11 @@ namespace DnsClientX.Tests {
         [InlineData("0.0.0.0", false)]
         [InlineData("::", false)]
         [InlineData("ff02::fb", false)]
+        [InlineData("fec0:0:0:ffff::1", false)]
+        [InlineData("fec0:0:0:ffff::2%1", false)]
+        [InlineData("fec0:0:0:ffff::3", false)]
+        [InlineData("fec0:0:0:ffff::4", true)]
+        [InlineData("fec0::1", true)]
         public void ValidatesAddresses(string ip, bool expected) {
             bool result = InvokeIsValid(ip);
             Assert.Equal(expected, result);
